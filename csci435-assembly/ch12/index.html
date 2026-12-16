@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Divide and Expressions — CSCI435 Assembly Language</title>
+<link rel="stylesheet" href="../lib/engine.css">
+<link rel="expect" href="#bar" blocking="render"><!-- hold the first frame until the player exists, so the page transition can run -->
+</head>
+<body>
+<script src="../lib/engine.js"></script>
+<script src="../brand.js"></script>
+<script src="../visibility.js"></script>
+<script src="../asm.js"></script>
+<script src="audio/en/timings.js"></script>
+<script>
+'use strict';
+const CHAPTER = { number: 12, label: '11.2', title: 'Divide and expressions', minutes: 10, language: 'en', next: '../ch13/' };
+// Play the narration straight from its <audio> elements, not through Web Audio: opened from disk (file://) or inside a
+// sandboxed frame, Web Audio turns a clip from another origin into silence. This lesson has no music or effects.
+window.AudioContext = undefined;
+const C_Q = C_DATA, C_R = C_IDX;   // quotient, remainder
+
+const BEATS = [
+  ['intro', 'Divide and expressions', (m) => {
+    const p = panel(0);
+    titleCard(p, 'CSCI435 · Week 11 · Arithmetic Instructions', 'Divide and Expressions');
+    [['11.1', 'add · subtract · multiply', COL.dim], ['11.2', 'divide · expressions', COL.task], ['11.3', 'the flags', COL.dim]].forEach(([n, s, c], i) => {
+      const g = appear(p, m('expr', .3), .5);
+      rect(g, 130 + i * 460, 500, 440, 110, c, { fill: mix(COL.board, c, i === 1 ? .18 : .05) });
+      mono(g, n, 160 + i * 460, 565, { size: 34, fill: c, anchor: 'start', weight: 700 });
+      lbl(g, s, 260 + i * 460, 565, { size: 25, anchor: 'start', fill: i === 1 ? COL.chalk : COL.dim });
+    });
+  }],
+
+  ['div', 'DIV and IDIV', (m) => {
+    const p = panel(0);
+    const card = (x, op, what, mark) => {
+      const g = appear(p, m(mark), .5);
+      rect(g, x, 110, 560, 110, C_ALU);
+      mono(g, `${op} divisor`, x + 30, 160, { size: 34, anchor: 'start', weight: 700, fill: C_ALU });
+      lbl(g, what, x + 30, 200, { size: 26, anchor: 'start', weight: 500, fill: COL.dim });
+    };
+    card(190, 'DIV', 'unsigned numbers', 'div');
+    card(850, 'IDIV', 'signed numbers', 'idiv');
+    const sum = appear(p, m('two'), .5);
+    mono(sum, '17 ÷ 5 = 3  r 2', 800, 350, { size: 60, weight: 700 });
+    show(lbl(p, 'quotient', 865, 400, { size: 26, fill: C_Q, o: 0 }), m('two', 2.5));
+    show(lbl(p, 'remainder', 1030, 400, { size: 26, fill: C_R, o: 0 }), m('two', 3.2));
+    const k = appear(p, m('keep'), .5);
+    rect(k, 520, 440, 260, 70, C_Q); mono(k, '3', 650, 488, { size: 36, weight: 700 });
+    rect(k, 820, 440, 260, 70, C_R); mono(k, '2', 950, 488, { size: 36, weight: 700 });
+    const d = appear(p, m('danger'), .5);
+    lbl(d, 'MUL can never overflow.  DIV can.', 800, 600, { size: 34 });
+    const s = appear(p, m('stop'), .5);
+    rect(s, 380, 640, 840, 80, COL.bad, { fill: mix(COL.board, COL.bad, .15) });
+    lbl(s, 'quotient too big → “divide overflow” → the program stops', 800, 692, { size: 28, fill: COL.bad });
+  }],
+
+  ['divwhere', 'Where things go', (m) => {
+    const p = panel(0);
+    const hdr = appear(p, .2, .5);
+    [['dividend', 440], ['divisor', 720], ['quotient', 1010], ['remainder', 1260]].forEach(([s, x], i) =>
+      lbl(hdr, s, x, 140, { size: 24, fill: i === 2 ? C_Q : i === 3 ? C_R : COL.dim, weight: 500 }));
+    const hi = [];
+    const row = (y, size, dvd, dvs, q, r, mark) => {
+      const g = appear(p, m(mark), .5);
+      lbl(g, size, 130, y + 50, { size: 28, fill: COL.dim, anchor: 'start' });
+      if (dvd.length === 1) { rect(g, 360, y, 160, 76, C_ALU); mono(g, dvd[0], 440, y + 51, { size: 32, weight: 700 }); }
+      else dvd.forEach((n, i) => { const b = rect(g, 290 + i * 152, y, 146, 76, C_ALU); mono(g, n, 363 + i * 152, y + 51, { size: 30, weight: 700 }); if (!i) hi.push(b); });
+      lbl(g, '÷', 625, y + 52, { size: 40 });
+      rect(g, 650, y, 140, 76, COL.chalk, { fill: mix(COL.board, COL.chalk, .06) }); mono(g, dvs, 720, y + 51, { size: 28, weight: 600 });
+      lbl(g, '→', 860, y + 52, { size: 40 });
+      rect(g, 930, y, 160, 76, C_Q); mono(g, q, 1010, y + 51, { size: 32, weight: 700 });
+      rect(g, 1180, y, 160, 76, C_R); mono(g, r, 1260, y + 51, { size: 32, weight: 700 });
+    };
+    row(180, '8-bit', ['AX'], 'r/m8', 'AL', 'AH', 'b8');
+    row(300, '16-bit', ['DX', 'AX'], 'r/m16', 'AX', 'DX', 'b16');
+    row(420, '32-bit', ['EDX', 'EAX'], 'r/m32', 'EAX', 'EDX', 'b32');
+    const pat = appear(p, m('pattern'), .5);
+    lbl(pat, 'quotient → low register     remainder → high register', 800, 590, { size: 30 });
+    hi.forEach(b => tw(b, { c_stroke: COL.task, 'a_stroke-width': 6 }, m('set'), .4));
+    show(lbl(p, 'set DX / EDX first: 0 for unsigned', 440, 660, { size: 28, fill: COL.task, o: 0 }), m('set', .4));
+  }],
+
+  ['divex', 'DIV example', (m) => {
+    const p = panel(0);
+    show(lbl(p, '8003h ÷ 100h', 800, 130, { size: 44, font: MONO, o: 0 }), .2);
+    const c = code(p, [['mov dx,0', '; clear high half'], ['mov ax,8003h', '; dividend, low'], ['mov cx,100h', '; divisor'], ['div cx']], 170, 260, { size: 32, lh: 62, w: 700, t0: .4, commentX: 480 });
+    const dx = reg(p, 'DX', 1080, 210, 240, C_R, { t0: .6, value: '????' });
+    const ax = reg(p, 'AX', 1080, 310, 240, C_Q, { t0: .6, value: '????' });
+    const cx = reg(p, 'CX', 1080, 410, 240, COL.chalk, { t0: .6, value: '????' });
+    c.hl(0, m('l1')); dx.set('0000', m('l1', .3));
+    c.hl(1, m('l2')); ax.set('8003', m('l2', .3));
+    c.hl(2, m('l3')); cx.set('0100', m('l3', .3));
+    c.hl(3, m('l4'));
+    ax.set('0080', m('res', .3), C_Q); dx.set('0003', m('res', 2.5), C_R);
+    show(lbl(p, 'quotient', 1340, 360, { size: 24, fill: C_Q, anchor: 'start', o: 0 }), m('res', .6));
+    show(lbl(p, 'remainder', 1340, 260, { size: 24, fill: C_R, anchor: 'start', o: 0 }), m('res', 2.8));
+    const bug = appear(p, m('bug'), .5);
+    rect(bug, 170, 590, 1260, 80, COL.bad, { fill: mix(COL.board, COL.bad, .12) });
+    lbl(bug, 'most common bug: forgetting to clear DX / EDX', 800, 642, { size: 30, fill: COL.bad });
+  }],
+
+  ['q1', 'Your turn', () => { panel(0); }, { ask: done => quiz(SCREEN, [{
+    id: 'c-div16', prompt: ['mov dx,0087h · mov ax,6000h · mov bx,100h · div bx. What are AX and DX?'],
+    build: choice([['AX = 8760h, DX = 0000h'], ['AX = 0060h, DX = 0000h'], ['AX = 0000h, DX = 8760h'], ['AX = 0087h, DX = 6000h']], 0,
+      'The dividend is DX:AX = 0087 6000h. ÷ 100h shifts 2 hex digits right: 8760h, remainder 0.',
+      [null, 'That divides only AX. DX = 0087h is part of the dividend too.', 'The quotient goes to AX, the remainder to DX.', 'DIV divides DX:AX as one number, 00876000h.']),
+  }, {
+    id: 'c-div8', prompt: ['mov ax,25 · mov bl,4 · div bl. What are AL and AH?'],
+    build: choice([['AL = 6, AH = 1'], ['AL = 1, AH = 6'], ['AL = 6, AH = 0'], ['AL = 25, AH = 4']], 0,
+      '25 ÷ 4 = 6 remainder 1: the quotient goes to AL, the remainder to AH.',
+      [null, 'Quotient low (AL), remainder high (AH).', 'The remainder is kept: 25 = 6 × 4 + 1.', 'DIV replaces AX with the quotient and remainder.']),
+  }], done) }],
+
+  ['overflow', 'Divide overflow', (m) => {
+    const p = panel(0);
+    const s = appear(p, m('setup'), .5);
+    lbl(s, 'DX:AX', 300, 150, { size: 26, fill: COL.dim });
+    rect(s, 170, 175, 130, 76, C_ALU); mono(s, '0087', 235, 226, { size: 32, weight: 700 });
+    rect(s, 306, 175, 130, 76, C_ALU); mono(s, '6002', 371, 226, { size: 32, weight: 700 });
+    lbl(s, '÷', 500, 228, { size: 44 });
+    rect(s, 560, 175, 130, 76, COL.chalk, { fill: mix(COL.board, COL.chalk, .06) }); mono(s, '0010', 625, 226, { size: 32, weight: 700 });
+    lbl(s, 'BX', 625, 150, { size: 26, fill: COL.dim });
+    const r = appear(p, m('res'), .5);
+    lbl(r, '=', 760, 228, { size: 44 });
+    mono(r, '87600h', 920, 230, { size: 48, weight: 700, fill: COL.task });
+    lbl(r, 'AX holds only 4 hex digits', 1260, 226, { size: 26, fill: COL.dim });
+    const ax = appear(p, m('res', 1.5), .5);
+    lbl(ax, 'AX', 800, 340, { size: 26, fill: COL.dim });
+    rect(ax, 700, 360, 200, 76, C_Q);
+    ['8', '7', '6', '0', '0'].forEach((d, i) => mono(ax, d, 652 + i * 40, 412, { size: 40, weight: 700, fill: i === 0 ? COL.bad : COL.chalk }));
+    const boom = appear(p, m('boom'), .3);
+    rect(boom, 400, 480, 800, 90, COL.bad, { fill: mix(COL.board, COL.bad, .25) });
+    lbl(boom, 'Divide overflow!  The program stops.', 800, 538, { size: 36, fill: COL.bad });
+    pop(boom, m('boom'));
+    const ck = appear(p, m('check'), .5);
+    lbl(ck, 'check first: overflow if  high part ≥ divisor', 800, 650, { size: 30 });
+    mono(ck, 'DX = 0087h ≥ 0010h', 800, 705, { size: 30, fill: COL.bad, weight: 700 });
+  }],
+
+  ['signext', 'Sign extension', (m) => {
+    const p = panel(0);
+    const row = (y, ah, label, ok, mark) => {
+      const g = appear(p, m(mark), .5);
+      mono(g, 'AH', 400, y - 48, { size: 22, fill: C_DATA }); mono(g, 'AL', 760, y - 48, { size: 22, fill: C_DATA });
+      rect(g, 260, y - 38, 280, 64, ok ? COL.good : COL.bad, { fill: mix(COL.board, ok ? COL.good : COL.bad, .1) });
+      rect(g, 620, y - 38, 280, 64, C_DATA, { fill: mix(COL.board, C_DATA, .06) });
+      bitRow(g, ah, 282, y + 10, { size: 32, gap: 30, fill: ok ? COL.good : COL.bad, t0: m(mark) });
+      bitRow(g, '11010000', 642, y + 10, { size: 32, gap: 30, t0: m(mark) });
+      lbl(g, label, 960, y + 8, { size: 30, font: MONO, anchor: 'start', fill: ok ? COL.good : COL.bad });
+      lbl(g, ok ? '✓' : '✗', 210, y + 10, { size: 40, fill: ok ? COL.good : COL.bad, weight: 700 });
+    };
+    show(lbl(p, 'AL = −48 = D0h', 800, 120, { size: 36, font: MONO, o: 0 }), m('al'));
+    row(220, '00000000', 'AX = 00D0h = +208', false, 'wrong');
+    row(340, '11111111', 'AX = FFD0h = −48', true, 'right');
+    const t = appear(p, m('cpu'), .5);
+    [['signed', 760], ['unsigned', 1150]].forEach(([s, x]) => lbl(t, s, x, 450, { size: 24, fill: COL.dim, weight: 500 }));
+    [['AL → AX', 'CBW', 'mov ah,0', 'cbw'], ['AX → DX:AX', 'CWD', 'mov dx,0', 'cwd'], ['EAX → EDX:EAX', 'CDQ', 'mov edx,0', 'cdq']].forEach(([a, s, u, mark], i) => {
+      const y = 510 + i * 70, g = appear(p, m(mark), .4);
+      mono(g, a, 280, y, { size: 30, anchor: 'start' });
+      rect(g, 680, y - 42, 160, 58, C_DATA); mono(g, s, 760, y - 2, { size: 32, weight: 700, fill: C_DATA });
+      const u2 = mono(p, u, 1150, y - 2, { size: 30, fill: COL.dim, o: 0 }); show(u2, m('unsigned', i * .2));
+    });
+    show(lbl(p, 'none of these change the flags', 800, 745, { size: 24, fill: COL.dim, weight: 500, o: 0 }), m('unsigned', 2.5));
+  }],
+
+  ['idivex', 'IDIV example', (m) => {
+    const p = panel(0);
+    const c = code(p, [['mov al,-48'], ['cbw'], ['mov bl,5'], ['idiv bl']], 220, 230, { size: 34, lh: 70, w: 400, t0: .2 });
+    [['load', 's1'], ['extend', 's2'], ['divisor', 's3'], ['divide', 's4']].forEach(([s, mark], i) => {
+      show(lbl(p, s, 660, 230 + i * 70, { size: 28, fill: COL.task, anchor: 'start', o: 0 }), m(mark));
+      c.hl(i, m(mark));
+    });
+    const al = reg(p, 'AL', 1050, 200, 280, C_Q, { t0: .4, value: '' });
+    const ah = reg(p, 'AH', 1050, 310, 280, C_R, { t0: .4, value: '' });
+    al.set('D0h', m('s1', .2)); ah.set('FFh', m('s2', .2));
+    al.set('F7h = −9', m('res', .2), C_Q); ah.set('FDh = −3', m('res', 1.4), C_R);
+    show(lbl(p, '−48 ÷ 5 = −9  remainder −3', 800, 580, { size: 40, font: MONO, o: 0 }), m('res', 2));
+    show(lbl(p, 'the remainder takes the sign of the dividend', 800, 650, { size: 28, fill: COL.dim, o: 0 }), m('sign'));
+  }],
+
+  ['q2', 'Your turn', () => { panel(0); }, { ask: done => quiz(SCREEN, [{
+    id: 'c-idiv', prompt: ['mov ax,-20 · cwd · mov bx,6 · idiv bx. What are AX and DX?'],
+    build: choice([['AX = −3 (FFFDh), DX = −2 (FFFEh)'], ['AX = −4 (FFFCh), DX = +4 (0004h)'], ['AX = −3 (FFFDh), DX = +2 (0002h)'], ['AX = 3 (0003h), DX = 2 (0002h)']], 0,
+      '−20 ÷ 6 = −3, remainder −2: IDIV rounds toward zero and the remainder has the dividend’s sign.',
+      [null, 'IDIV rounds toward zero: −3, not −4.', 'The remainder takes the sign of the dividend, −20: so −2.', 'The dividend is negative, so the quotient is negative.']),
+  }, {
+    id: 'c-nocwd', prompt: ['What goes wrong if you leave out cwd?'],
+    build: choice([['DX keeps old data, so the dividend DX:AX is wrong (or the division overflows)'], ['Nothing: IDIV extends AX by itself'], ['Only the flags are wrong'], ['The remainder goes to AX instead']], 0,
+      'IDIV divides DX:AX. Without cwd, whatever was in DX becomes the high half of the dividend.',
+      [null, 'IDIV never extends; that is cwd’s job.', 'The dividend itself is wrong, so the quotient is wrong.', 'The registers do not change roles: quotient AX, remainder DX.']),
+  }], done) }],
+
+  ['expr', 'From formula to code', (m) => {
+    const p = panel(0);
+    [['Work in registers (EAX, EBX …).', 'r1'], ['Order: ( ) first, then × ÷, then + −.', 'r2'], ['After MUL / IMUL, check overflow with JO.', 'r3'], ['Store the result in the variable last.', 'r4']].forEach(([s, mark], i) => {
+      const g = G(p, { x: -16, y: 230 + i * 100, o: 0 });
+      mk('circle', { cx: 230, cy: -12, r: 26, fill: C_ALU }, g);
+      T(g, String(i + 1), { x: 230, y: -2, size: 28, fill: COL.board, weight: 700, anchor: 'middle' });
+      T(g, s, { x: 285, size: 34, weight: 600 });
+      tw(g, { o: 1, x: 0 }, m(mark), .5);
+    });
+    const q = panel(m('ex', -.4));
+    const f = appear(q, m('ex', -.1), .5);
+    mono(f, 'VAR4 = (VAR1 + VAR2) * VAR3', 800, 160, { size: 46, weight: 700 });
+    const ul = (x1, x2, t0, c) => draw(path(q, `M${x1} 182H${x2}`, { stroke: c, 'stroke-width': 5, fill: 'none' }, { d: 0 }), t0, .4);
+    const c = code(q, [['mov eax,var1'], ['add eax,var2', '; ( ) first'], ['mul var3', '; then multiply'], ['jo  TooBig', '; overflow?'], ['mov var4,eax', '; store']], 420, 290, { size: 34, lh: 70, w: 800, t0: m('ex', .5), commentX: 800 });
+    c.hl(0, m('l1')); c.hl(1, m('l2')); ul(620, 979, m('l2'), COL.task);
+    c.hl(2, m('l3')); ul(1007, 1172, m('l3'), C_ALU);
+    c.hl(3, m('l4')); c.hl(4, m('l5'));
+  }],
+
+  ['harder', 'A harder expression', (m) => {
+    const p = panel(0);
+    show(mono(p, 'VAR4 = (VAR1 * −5) / (−VAR2 % VAR3)', 800, 120, { size: 42, weight: 700, o: 0 }), .2);
+    const ul = (x1, x2, t0, c) => draw(path(p, `M${x1} 142H${x2}`, { stroke: c, 'stroke-width': 5, fill: 'none' }, { d: 0 }), t0, .4);
+    ul(888, 1241, m('right'), C_R); ul(535, 813, m('left'), C_Q);
+    const c = code(p, [['mov eax,var2', '; begin right side'], ['neg eax'], ['cdq', '; sign-extend'], ['idiv var3', '; EDX = remainder'], ['mov ebx,edx', '; EBX = right side'], ['mov eax,-5', '; begin left side'], ['imul var1', '; EDX:EAX = left side'], ['idiv ebx', '; final division'], ['mov var4,eax', '; quotient']], 200, 220, { size: 28, lh: 56, w: 780, t0: .6, commentX: 470 });
+    c.hl(0, m('r1')); c.hl(1, m('r1', 1)); c.hl(2, m('r2')); c.hl(3, m('r2', 1.6)); c.hl(4, m('r3'));
+    c.hl(5, m('l1')); c.hl(6, m('l1', 1.5)); c.hl(7, m('l2')); c.hl(8, m('l3'));
+    const s1 = appear(p, m('right'), .5);
+    rect(s1, 1060, 220, 400, 160, C_R, { fill: mix(COL.board, C_R, .08) });
+    lbl(s1, 'Step 1: right side', 1090, 265, { size: 26, fill: C_R, anchor: 'start' });
+    lbl(s1, '−var2 % var3', 1090, 310, { size: 28, font: MONO, anchor: 'start' });
+    show(lbl(p, '% = remainder → EDX → EBX', 1090, 355, { size: 22, fill: COL.dim, anchor: 'start', o: 0 }), m('r3'));
+    const s2 = appear(p, m('left'), .5);
+    rect(s2, 1060, 420, 400, 160, C_Q, { fill: mix(COL.board, C_Q, .08) });
+    lbl(s2, 'Step 2: left side', 1090, 465, { size: 26, fill: C_Q, anchor: 'start' });
+    lbl(s2, 'var1 × −5 → EDX:EAX', 1090, 510, { size: 26, font: MONO, anchor: 'start' });
+    show(lbl(p, '÷ EBX → EAX = answer', 1090, 555, { size: 22, fill: COL.dim, anchor: 'start', o: 0 }), m('l2'));
+  }],
+
+  ['q3', 'Your turn', () => { panel(0); }, { ask: done => quiz(SCREEN, [{
+    id: 'c-expr', prompt: ['EAX = (EBX * 20) / ECX, signed 32-bit. Which code is right?'],
+    build: choice([['mov eax,20 · imul ebx · idiv ecx'], ['mov eax,20 · mul ebx · div ecx'], ['mov eax,ebx · imul 20 · idiv ecx'], ['mov eax,20 · imul ebx · cdq · idiv ecx']], 0,
+      'imul ebx leaves the whole product in EDX:EAX, which is exactly the dividend idiv ecx needs.',
+      [null, 'The numbers are signed: use IMUL and IDIV.', 'One-operand IMUL cannot take a constant: put 20 in EAX first.', 'cdq would overwrite EDX, the high half of the product.']),
+  }], done) }],
+
+  ['stack', 'Saving registers', (m) => {
+    const p = panel(0);
+    show(lbl(p, 'EAX = (ECX * EDX) / EAX   ECX, EDX keep their values', 800, 110, { size: 30, font: MONO, o: 0 }), .2);
+    const c = code(p, [['push ecx'], ['push edx'], ['push eax', '; EAX needed later'], ['mov eax,ecx'], ['mul edx', '; EDX:EAX'], ['pop ecx', '; saved EAX'], ['div ecx', '; EAX = quotient'], ['pop edx', '; restore EDX'], ['pop ecx', '; restore ECX']], 200, 190, { size: 28, lh: 56, w: 720, t0: .5, commentX: 440 });
+    const sx = 1130, sw = 240, by = 640, bh = 70;
+    const st0 = appear(p, .6, .5);
+    path(st0, `M${sx - 10} ${by - 260}V${by + 10}H${sx + sw + 10}V${by - 260}`, { stroke: COL.faint, 'stroke-width': 3, fill: 'none' });
+    lbl(st0, 'stack', sx + sw / 2, by + 50, { size: 24, fill: COL.dim, weight: 500 });
+    const boxes = ['ECX', 'EDX', 'EAX'].map((n, i) => {
+      const g = G(p, { x: sx, y: by - (i + 1) * (bh + 6) - 60, o: 0 });
+      rect(g, 0, 0, sw, bh, C_PTR);
+      mono(g, 'saved ' + n, sw / 2, 46, { size: 28, weight: 700, fill: C_PTR });
+      const t0 = m('push', i * .9);
+      c.hl(i, t0);
+      tw(g, { o: 1, y: by - (i + 1) * (bh + 6) }, t0 + .1, .45, out);
+      return g;
+    });
+    c.hl(3, m('work')); c.hl(4, m('work', .6));
+    const out1 = (b, i, t0, dest) => {
+      c.hl(i, t0);
+      tw(b, { x: sx - 520, y: st(b).y }, t0 + .1, .6, io);
+      hide(b, t0 + .7, .3);
+    };
+    out1(boxes[2], 5, m('pop1'), '→ ECX'); c.hl(6, m('pop1', 1.4));
+    out1(boxes[1], 7, m('pop2'), '→ EDX'); out1(boxes[0], 8, m('pop2', 1.1), '→ ECX');
+    const r = appear(p, m('rule'), .5);
+    rect(r, 1020, 700, 470, 80, COL.task, { fill: mix(COL.board, COL.task, .12) });
+    lbl(r, 'last pushed = first popped', 1255, 750, { size: 28, fill: COL.task });
+  }],
+
+  ['wrap', 'Summary', (m) => {
+    summary(panel(0), [['DIV / IDIV: quotient low, remainder high.', 'w1', C_Q],
+      ['Set the high part: 0, or CBW / CWD / CDQ.', 'w2', C_DATA],
+      ['Quotient too big → divide overflow, program stops.', 'w3', COL.bad],
+      ['Formulas: ( ) first, × ÷, then + −; store last.', 'w4', C_ALU]], m);
+  }],
+
+  ['final1', 'Chapter practice', () => { panel(0); }, { ask: done => quiz(SCREEN, [{
+    id: 'p-rem', prompt: ['Where does DIV put the remainder?'],
+    build: grid([
+      { parts: ['8-bit divisor'], ans: ['ah'], why: 'AX ÷ r/m8: quotient AL, remainder AH.' },
+      { parts: ['16-bit divisor'], ans: ['dx'], why: 'DX:AX ÷ r/m16: quotient AX, remainder DX.' },
+      { parts: ['32-bit divisor'], ans: ['edx'], why: 'EDX:EAX ÷ r/m32: quotient EAX, remainder EDX.' },
+    ], [['ah', 'AH', null, '1'], ['dx', 'DX', null, '2'], ['edx', 'EDX', null, '3']], { multi: false, text: true }),
+  }, {
+    id: 'p-olddx', prompt: ['DX still holds 0005h from earlier. Then: mov ax,1000h · mov bx,10h · div bx. What number is divided?'],
+    build: choice([['0005 1000h'], ['1000h'], ['0005h'], ['1000 0005h']], 0,
+      'DIV always divides DX:AX. The old 0005h in DX becomes the high half: clear DX first.',
+      [null, 'DIV bx divides DX:AX, not just AX.', 'AX is the low half of the dividend, not ignored.', 'DX is the high half and AX the low half.']),
+  }, {
+    id: 'p-of', prompt: ['Which 16-bit div bx overflows?'],
+    build: choice([['DX = 0020h, AX = 0000h, BX = 0010h'], ['DX = 0000h, AX = FFFFh, BX = 0010h'], ['DX = 000Fh, AX = 0000h, BX = 0010h'], ['DX = 0001h, AX = 0000h, BX = 0100h']], 0,
+      'DX = 0020h ≥ 0010h, so the quotient needs more than 16 bits.',
+      [null, 'DX = 0 is below the divisor, so the quotient fits.', '000Fh is below 0010h, so the quotient fits (just).', '0001h is below 0100h, so the quotient fits.']),
+  }, {
+    id: 'p-cdq', prompt: ['Before idiv ebx, which instruction prepares EDX for a signed dividend in EAX?'],
+    build: choice([['CDQ'], ['CBW'], ['CWD'], ['mov edx,0']], 0,
+      'CDQ copies EAX’s sign bit into all of EDX.',
+      [null, 'CBW extends AL into AX.', 'CWD extends AX into DX:AX.', 'Zero is right for unsigned DIV, not for a negative dividend.']),
+  }, {
+    id: 'p-pop', prompt: ['You push eax, then push ebx. In which order do you pop to restore both?'],
+    build: choice([['pop ebx, then pop eax'], ['pop eax, then pop ebx']], 0,
+      'The last value pushed (EBX) is the first popped.',
+      [null, 'That swaps them: EAX would get EBX’s old value.']),
+  }], done, 'Chapter practice') }],
+
+  ['finish', 'Finished', () => { panel(0); }, { ask: finishCard }],
+].map(([id, title, run, extra]) => ({ id, title, run, ...extra }));
+
+boot();
+</script>
+</body>
+</html>

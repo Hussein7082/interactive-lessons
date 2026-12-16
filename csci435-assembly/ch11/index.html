@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add, Subtract, Multiply — CSCI435 Assembly Language</title>
+<link rel="stylesheet" href="../lib/engine.css">
+<link rel="expect" href="#bar" blocking="render"><!-- hold the first frame until the player exists, so the page transition can run -->
+</head>
+<body>
+<script src="../lib/engine.js"></script>
+<script src="../brand.js"></script>
+<script src="../visibility.js"></script>
+<script src="../asm.js"></script>
+<script src="audio/en/timings.js"></script>
+<script>
+'use strict';
+const CHAPTER = { number: 11, label: '11.1', title: 'Add, subtract and multiply', minutes: 10, language: 'en', next: '../ch12/' };
+// Play the narration straight from its <audio> elements, not through Web Audio: opened from disk (file://) or inside a
+// sandboxed frame, Web Audio turns a clip from another origin into silence. This lesson has no music or effects.
+window.AudioContext = undefined;
+
+// AH | AL drawn as two halves of AX, each a register box with its name above.
+function axPair(p, x, y, t0, ah, al, { w = 200, c = C_DATA } = {}) {
+  const H = reg(p, 'AH', x, y, w, c, { label: 'top', t0, value: ah });
+  const L = reg(p, 'AL', x + w + 8, y, w, c, { label: 'top', t0, value: al });
+  return { H, L };
+}
+
+const BEATS = [
+  ['intro', 'Arithmetic instructions', (m) => {
+    const p = panel(0);
+    titleCard(p, 'CSCI435 · Week 11 · Arithmetic Instructions', 'Add, Subtract, Multiply');
+    [['11.1', 'add · subtract · multiply', COL.task, 'plan', 0], ['11.2', 'divide · expressions', COL.dim, 'next', 0], ['11.3', 'the flags', COL.dim, 'next', .5]].forEach(([n, s, c, mark, d], i) => {
+      const g = appear(p, m(mark, d), .5);
+      rect(g, 130 + i * 460, 500, 440, 110, c, { fill: mix(COL.board, c, i ? .05 : .18) });
+      mono(g, n, 160 + i * 460, 565, { size: 34, fill: c, anchor: 'start', weight: 700 });
+      lbl(g, s, 260 + i * 460, 565, { size: 25, anchor: 'start', fill: i ? COL.dim : COL.chalk });
+    });
+  }],
+
+  ['incdec', 'INC and DEC', (m) => {
+    const p = panel(0);
+    const card = (y, op, what, mark) => {
+      const g = appear(p, m(mark), .5);
+      rect(g, 140, y, 560, 110, C_DATA);
+      mono(g, `${op} destination`, 170, y + 48, { size: 34, anchor: 'start', weight: 700, fill: C_DATA });
+      lbl(g, what, 170, y + 88, { size: 26, anchor: 'start', weight: 500, fill: COL.dim });
+    };
+    card(130, 'INC', 'adds 1 to the operand', 'inc');
+    card(270, 'DEC', 'subtracts 1 from the operand', 'dec');
+    const ex = appear(p, m('ops'), .5);
+    [['INC EBX', '32-bit register'], ['INC DL', '8-bit register'], ['DEC [count]', 'memory variable']].forEach(([c, n], i) => {
+      mono(ex, c, 170, 450 + i * 52, { size: 28, anchor: 'start' });
+      lbl(ex, n, 440, 450 + i * 52, { size: 24, anchor: 'start', fill: COL.dim, weight: 500 });
+    });
+    // DL counting
+    const dl = reg(p, 'DL', 1050, 200, 220, C_DATA, { t0: m('run', -.5), value: '05h' });
+    const step = (ins, v, d) => {
+      dl.set(v, m('run', d));
+      const t = mono(p, ins, 1160, 330, { size: 28, fill: COL.task, o: 0 });
+      show(t, m('run', d), .15); hide(t, m('run', d + .75), .15);
+    };
+    step('inc dl', '06h', .6); step('inc dl', '07h', 1.5); step('dec dl', '06h', 2.4);
+    // flags
+    const f = appear(p, m('flags'), .5);
+    lbl(f, 'flags changed', 1160, 470, { size: 24, fill: COL.dim, weight: 500 });
+    ['ZF', 'SF', 'OF'].forEach((n, i) => { rect(f, 970 + i * 125, 495, 105, 64, C_FLAG, { rx: 32 }); mono(f, n, 1022 + i * 125, 538, { size: 28, fill: C_FLAG, weight: 700 }); });
+    const cf = appear(p, m('cf'), .5);
+    rect(cf, 1095, 600, 130, 64, COL.bad, { rx: 32, fill: mix(COL.board, COL.bad, .12) });
+    mono(cf, 'CF', 1160, 643, { size: 28, fill: COL.bad, weight: 700 });
+    lbl(cf, 'never changed', 1160, 700, { size: 26, fill: COL.bad });
+  }],
+
+  ['size', 'Same start, different size', (m) => {
+    const p = panel(0);
+    const col = (x, ins, t0) => {
+      const g = appear(p, t0, .5);
+      mono(g, 'mov ax,00FFh', x, 170, { size: 30, anchor: 'start' });
+      mono(g, ins, x, 220, { size: 30, anchor: 'start', fill: COL.task, weight: 700 });
+      return axPair(p, x, 320, t0 + .2, '00', 'FF');
+    };
+    const a = col(170, 'inc ax', m('start'));
+    // inc ax: the carry goes into AH
+    const carry = mono(p, '+1', 560, 440, { size: 30, fill: COL.task, o: 0 });
+    show(carry, m('incax'), .3);
+    draw(path(p, 'M520 402C520 470 300 470 300 402', { stroke: COL.task, 'stroke-width': 3.5, fill: 'none' }, { d: 0 }), m('incax', .8), .6);
+    show(lbl(p, 'carry', 410, 495, { size: 24, fill: COL.task, o: 0 }), m('incax', 1));
+    a.H.set('01', m('axr')); a.L.set('00', m('axr'));
+    show(mono(p, 'AX = 0100h', 378, 570, { size: 34, fill: C_DATA, weight: 700, o: 0 }), m('axr', .4));
+    // inc al: the carry is lost
+    const b = col(920, 'inc al', m('again'));
+    b.L.set('00', m('incal'));
+    const lostC = mono(p, '1', 1235, 405, { size: 34, fill: COL.bad, weight: 700, o: 0 });
+    show(lostC, m('incal', .3), .2);
+    tw(lostC, { x: 60, y: 140, o: 0 }, m('incal', 1), 1.6, io);
+    show(lbl(p, 'carry lost', 1235, 470, { size: 26, fill: COL.bad, o: 0 }), m('lost'));
+    pulse(b.H.box, m('lost', .6), 1.08);
+    show(mono(p, 'AX = 0000h', 1128, 570, { size: 34, fill: C_DATA, weight: 700, o: 0 }), m('lost', .3));
+    show(lbl(p, '16 bits', 378, 630, { size: 26, fill: COL.dim, weight: 500, o: 0 }), m('axr', .8));
+    show(lbl(p, '8 bits', 1128, 630, { size: 26, fill: COL.dim, weight: 500, o: 0 }), m('incal', .5));
+  }],
+
+  ['q1', 'Your turn', () => {
+    const p = panel(0);
+    mono(appear(p, .2), '.data  myByte BYTE 0FFh, 0', 300, 150, { size: 28, anchor: 'start', fill: COL.dim });
+    const c = code(p, [['mov al,[myByte]', '; AL = FFh'], ['mov ah,[myByte+1]', '; AH = 00h'], ['dec ah', '; AH = ?'], ['inc al', '; AL = ?'], ['dec ax', '; AX = ?']], 300, 230, { size: 32, lh: 70, w: 900, t0: .4, commentX: 820 });
+  }, { ask: done => quiz(BAND, [{
+    id: 'c-decah', prompt: ['AH is 00h. After dec ah, what is AH?'],
+    build: choice([['FFh'], ['00h'], ['01h'], ['FEh']], 0,
+      '00h − 1 wraps around to FFh in 8 bits.',
+      [null, 'dec always subtracts 1, so AH changes.', '01h would be inc, not dec.', 'FEh is 2 less than 00h; dec subtracts only 1.']),
+  }, {
+    id: 'c-decax', prompt: ['AL = FFh, AH = FFh. After inc al, then dec ax: AX = ?'],
+    build: choice([['FEFFh'], ['FFFFh'], ['FF00h'], ['FEFEh']], 0,
+      'inc al: AL = 00h (the carry is lost), so AX = FF00h. dec ax: FF00h − 1 = FEFFh.',
+      [null, 'inc al changes AL to 00h, and dec ax then changes AX.', 'FF00h is AX after inc al; dec ax still subtracts 1.', 'Subtracting 1 from FF00h borrows from AH: FEFFh.']),
+  }], done) }],
+
+  ['addsub', 'ADD and SUB', (m) => {
+    const p = panel(0);
+    const head = appear(p, m('add'), .5);
+    mono(head, 'ADD / SUB  destination, source', 800, 120, { size: 38, weight: 700, fill: C_DATA });
+    lbl(head, 'the result goes into the destination', 800, 165, { size: 24, fill: COL.dim, weight: 500 });
+    const c = code(p, [['MOV eax,10000h'], ['ADD eax,40000h'], ['SUB eax,20000h']], 260, 270, { size: 32, lh: 60, w: 400, t0: m('trace', -.2) });
+    const r = reg(p, 'EAX', 960, 225, 320, C_DATA, { t0: m('trace') });
+    c.hl(0, m('trace', 1)); r.set('00010000h', m('trace', 1.5));
+    c.hl(1, m('a1')); r.set('00050000h', m('a1', .5));
+    c.hl(2, m('s1')); r.set('00030000h', m('s1', .5));
+    c.off(m('rules'));
+    const ok = [['reg ← reg', 1], ['reg ← mem', 1], ['mem ← reg', 1], ['reg ← const', 1], ['mem ← const', 1], ['mem ← mem', 0]];
+    ok.forEach(([s, yes], i) => {
+      const x = 260 + (i % 3) * 380, y = 450 + Math.floor(i / 3) * 90;
+      const g = appear(p, yes ? m('rules', .2 + i * .15) : m('memmem'), .4);
+      const colr = yes ? COL.good : COL.bad;
+      rect(g, x - 20, y - 46, 340, 70, colr, { fill: mix(COL.board, colr, .1) });
+      mono(g, s, x, y, { size: 28, anchor: 'start' });
+      lbl(g, yes ? '✓' : '✗', x + 285, y + 2, { size: 34, fill: colr, weight: 700 });
+    });
+    show(lbl(p, 'load one variable into a register first', 1010, 640, { size: 24, fill: COL.bad, weight: 500, o: 0 }), m('memmem', 1.5));
+    const f = appear(p, m('flags'), .5);
+    lbl(f, 'sets or clears', 470, 732, { size: 24, fill: COL.dim, weight: 500, anchor: 'end' });
+    ['CF', 'OF', 'ZF', 'SF', 'PF'].forEach((n, i) => { rect(f, 500 + i * 120, 690, 100, 60, C_FLAG, { rx: 30 }); mono(f, n, 550 + i * 120, 731, { size: 26, fill: C_FLAG, weight: 700 }); });
+  }],
+
+  ['q2', 'Your turn', () => {
+    panel(0);
+  }, { ask: done => quiz(SCREEN, [{
+    id: 'c-bl', prompt: ['mov bl,20h · add bl,15h · sub bl,5. What is BL after add, and after sub?'],
+    build: choice([['35h, then 30h'], ['35h, then 2Bh'], ['25h, then 20h'], ['23h, then 1Eh']], 0,
+      '20h + 15h = 35h. Then 35h − 5 = 30h.',
+      [null, '5 is the same in decimal and hex: 35h − 5 = 30h.', '20h + 15h is 35h, not 25h.', 'Both numbers are hex: 20h + 15h = 35h.']),
+  }, {
+    id: 'c-allowed', prompt: ['Allowed or not?'],
+    build: grid([
+      { parts: ['add eax,5'], ans: ['y'], why: 'Register ← constant is allowed.' },
+      { parts: ['add [x],[y]'], ans: ['n'], why: 'Memory ← memory is not allowed: load one into a register first.' },
+      { parts: ['sub 5,eax'], ans: ['n'], why: 'A constant cannot be the destination.' },
+    ], [['y', 'Allowed', COL.good, '1'], ['n', 'Not allowed', COL.bad, '2']], { multi: false, text: true }),
+  }], done) }],
+
+  ['mul', 'MUL and IMUL', (m) => {
+    const p = panel(0);
+    const card = (x, op, what, mark) => {
+      const g = appear(p, m(mark), .5);
+      rect(g, x, 110, 560, 110, C_ALU);
+      mono(g, `${op} multiplier`, x + 30, 160, { size: 34, anchor: 'start', weight: 700, fill: C_ALU });
+      lbl(g, what, x + 30, 200, { size: 26, anchor: 'start', weight: 500, fill: COL.dim });
+    };
+    card(190, 'MUL', 'unsigned numbers', 'mul');
+    card(850, 'IMUL', 'signed numbers', 'imul');
+    [['Give only the multiplier: register or memory, never a constant.', 'r1'],
+     ['The multiplicand is already in AL, AX or EAX.', 'r2'],
+     ['The product is twice as wide: it fills two registers.', 'r3'],
+     ['CF and OF are set when the upper half is used.', 'r4']].forEach(([s, mark], i) => {
+      const g = G(p, { x: -16, y: 320 + i * 100, o: 0 });
+      mk('circle', { cx: 230, cy: -12, r: 26, fill: C_ALU }, g);
+      T(g, String(i + 1), { x: 230, y: -2, size: 28, fill: COL.board, weight: 700, anchor: 'middle' });
+      T(g, s, { x: 285, size: 32, weight: 600 });
+      tw(g, { o: 1, x: 0 }, m(mark), .5);
+    });
+  }],
+
+  ['mulwhere', 'Where things go', (m) => {
+    const p = panel(0);
+    const hdr = appear(p, .2, .5);
+    [['multiplicand', 420], ['multiplier', 740], ['product', 1180]].forEach(([s, x]) => lbl(hdr, s, x, 140, { size: 24, fill: COL.dim, weight: 500 }));
+    const row = (y, size, a, b, prod, mark) => {
+      const g = appear(p, m(mark), .5);
+      lbl(g, size, 150, y + 50, { size: 28, fill: COL.dim, anchor: 'start' });
+      rect(g, 330, y, 180, 76, C_DATA); mono(g, a, 420, y + 51, { size: 34, weight: 700 });
+      lbl(g, '×', 580, y + 52, { size: 40 });
+      rect(g, 650, y, 180, 76, COL.chalk, { fill: mix(COL.board, COL.chalk, .06) }); mono(g, b, 740, y + 51, { size: 30, weight: 600 });
+      lbl(g, '→', 900, y + 52, { size: 40 });
+      if (prod.length === 1) { rect(g, 1080, y, 200, 76, C_ALU); mono(g, prod[0], 1180, y + 51, { size: 34, weight: 700 }); }
+      else prod.forEach((r, i) => { rect(g, 970 + i * 216, y, 210, 76, C_ALU); mono(g, r, 1075 + i * 216, y + 51, { size: 34, weight: 700 }); });
+    };
+    row(180, '8-bit', 'AL', 'r/m8', ['AX'], 'b8');
+    row(300, '16-bit', 'AX', 'r/m16', ['DX', 'AX'], 'b16');
+    row(420, '32-bit', 'EAX', 'r/m32', ['EDX', 'EAX'], 'b32');
+    show(lbl(p, '255 × 255 = 65,025 = FE01h', 800, 600, { size: 40, font: MONO, o: 0 }), m('why', 1));
+    show(lbl(p, 'two 8-bit numbers → a 16-bit answer', 800, 650, { size: 26, fill: COL.dim, weight: 500, o: 0 }), m('why', 4));
+    const pr = appear(p, m('pair'), .5);
+    lbl(pr, 'high half', 1075, 404, { size: 22, fill: C_ALU, weight: 500 });
+    lbl(pr, 'low half', 1291, 404, { size: 22, fill: C_ALU, weight: 500 });
+    pulse(pr, m('pair', .2), 1.02);
+  }],
+
+  ['mulex', 'MUL examples', (m) => {
+    const p = panel(0);
+    const L = appear(p, m('e1'), .5);
+    lbl(L, '16-bit: 2000h × 100h', 420, 140, { size: 28, fill: COL.dim });
+    ['mov ax,2000h', 'mov bx,100h', 'mul bx'].forEach((s, i) => mono(L, s, 200, 210 + i * 52, { size: 30, anchor: 'start' }));
+    const dx = reg(p, 'DX', 220, 420, 200, C_ALU, { label: 'top', t0: m('e1r'), value: '' });
+    const ax = reg(p, 'AX', 428, 420, 200, C_ALU, { label: 'top', t0: m('e1r'), value: '' });
+    dx.set('0020', m('e1r', 1.5)); ax.set('0000', m('e1r', 1.5));
+    show(lbl(p, '= 0020 0000h', 424, 560, { size: 32, font: MONO, o: 0 }), m('e1r', 2));
+    const cf1 = bitCell(p, 424, 660, 'CF', C_FLAG, 76); put(cf1.g, { o: 0 }); show(cf1.g, m('cf1'), .3); show(cf1.zero, m('cf1'), .2); setBit(cf1, 1, m('cf1', .6));
+    show(lbl(p, 'spills into DX', 560, 670, { size: 24, fill: C_FLAG, anchor: 'start', o: 0 }), m('cf1', .6));
+    const R = appear(p, m('e2'), .5);
+    lbl(R, '32-bit: 12345h × 1000h', 1160, 140, { size: 28, fill: COL.dim });
+    ['mov eax,12345h', 'mov ebx,1000h', 'mul ebx'].forEach((s, i) => mono(R, s, 930, 210 + i * 52, { size: 30, anchor: 'start' }));
+    const edx = reg(p, 'EDX', 900, 420, 250, C_ALU, { label: 'top', t0: m('e2r'), value: '', size: 34 });
+    const eax = reg(p, 'EAX', 1158, 420, 250, C_ALU, { label: 'top', t0: m('e2r'), value: '', size: 34 });
+    edx.set('00000000', m('e2r', 1)); eax.set('12345000', m('e2r', 1));
+    const cf2 = bitCell(p, 1154, 660, 'CF', C_FLAG, 76); put(cf2.g, { o: 0 }); show(cf2.g, m('cf2'), .3); setBit(cf2, 0, m('cf2', .3));
+    show(lbl(p, 'EDX is empty', 1290, 670, { size: 24, fill: COL.dim, anchor: 'start', o: 0 }), m('cf2', .6));
+  }],
+
+  ['q3', 'Your turn', () => {
+    panel(0);
+  }, { ask: done => quiz(SCREEN, [{
+    id: 'c-mul8', prompt: ['mov al,10h · mov bl,10h · mul bl. What are AX and CF?'],
+    build: choice([['AX = 0100h, CF = 1'], ['AX = 0100h, CF = 0'], ['AX = 0020h, CF = 0'], ['AL = 00h, CF = 0']], 0,
+      '10h × 10h = 100h. The answer uses AH, the upper half, so CF = 1.',
+      [null, 'AH holds 01h, part of the answer, so CF = 1.', '10h × 10h is a product, not a sum: 100h.', 'MUL bl puts the whole product in AX, so nothing is lost.']),
+  }, {
+    id: 'c-mul32', prompt: ['mov eax,00128765h · mov ecx,10000h · mul ecx. What are EDX and EAX? (Tip: × 10000h shifts 4 hex digits left.)'],
+    build: choice([['EDX = 00000012h, EAX = 87650000h'], ['EDX = 00000000h, EAX = 12876500h'], ['EDX = 00001287h, EAX = 65000000h'], ['EDX = 87650000h, EAX = 00000012h']], 0,
+      '00128765h × 10000h shifts 4 hex digits left: 12 8765 0000h. EDX gets the high part, 12h.',
+      [null, '× 10000h shifts 4 hex digits, not 2.', 'That shifts 6 hex digits; × 10000h shifts 4.', 'The high half goes in EDX and the low half in EAX.']),
+  }], done) }],
+
+  ['imul', 'IMUL keeps the sign', (m) => {
+    const p = panel(0);
+    show(lbl(p, 'upper half = copies of the lower half’s sign bit', 800, 140, { size: 32, o: 0 }), m('rule'));
+    const row = (y, name, ah, al, mk0, mk1) => {
+      const g = appear(p, m(mk0), .5);
+      lbl(g, name, 230, y + 14, { size: 40, font: MONO, weight: 700, anchor: 'end' });
+      mono(g, 'AH', 470, y - 50, { size: 24, fill: C_DATA }); mono(g, 'AL', 900, y - 50, { size: 24, fill: C_DATA });
+      rect(g, 330, y - 40, 300, 72, C_DATA, { fill: mix(COL.board, C_DATA, .06) });
+      rect(g, 760, y - 40, 300, 72, C_DATA, { fill: mix(COL.board, C_DATA, .06) });
+      bitRow(g, al, 784, y + 13, { size: 36, gap: 32, top: COL.task, t0: m(mk0, .2) });
+      const top = rect(p, 772, y - 34, 36, 60, COL.task, { fill: 'none', sw: 3, o: 0 });
+      show(top, m(mk0, .9), .3);
+      draw(path(p, `M790 ${y + 34}C790 ${y + 90} 480 ${y + 90} 480 ${y + 38}`, { stroke: COL.task, 'stroke-width': 3, fill: 'none' }, { d: 0 }), m(mk1), .6);
+      const a = G(p, { o: 0 }); show(a, m(mk1, .5), .4);
+      bitRow(a, ah, 354, y + 13, { size: 36, gap: 32, fill: COL.task, t0: m(mk1, .5) });
+      lbl(p, ah[0] === '0' ? 'AH = 00h' : 'AH = FFh', 1180, y + 12, { size: 32, font: MONO, anchor: 'start', fill: COL.task, o: 0 });
+    };
+    row(320, '+79', '00000000', '01001111', 'pos', 'posah');
+    row(540, '−113', '11111111', '10001111', 'neg', 'negah');
+    const notes = [...p.querySelectorAll('text')].filter(t => /^AH = /.test(t.textContent));
+    show(notes[0], m('posah', .8)); show(notes[1], m('negah', .8));
+    const of = appear(p, m('of'), .5);
+    rect(of, 300, 680, 1000, 74, C_FLAG, { fill: mix(COL.board, C_FLAG, .1) });
+    lbl(of, 'not just a copy → the answer did not fit → OF = CF = 1', 800, 728, { size: 30, fill: C_FLAG });
+  }],
+
+  ['imulex', 'IMUL example', (m) => {
+    const p = panel(0);
+    const g = appear(p, m('e1', -.3), .5);
+    ['mov al,48', 'mov bl,4', 'imul bl'].forEach((s, i) => mono(g, s, 200, 190 + i * 56, { size: 32, anchor: 'start' }));
+    show(lbl(p, '48 × 4 = +192', 1000, 220, { size: 44, font: MONO, o: 0 }), m('e1', .8));
+    const y = 450;
+    const ax = appear(p, m('ax'), .5);
+    mono(ax, 'AH', 470, y - 50, { size: 24, fill: C_DATA }); mono(ax, 'AL', 900, y - 50, { size: 24, fill: C_DATA });
+    rect(ax, 330, y - 40, 300, 72, C_DATA, { fill: mix(COL.board, C_DATA, .06) });
+    rect(ax, 760, y - 40, 300, 72, C_DATA, { fill: mix(COL.board, C_DATA, .06) });
+    bitRow(ax, '00000000', 354, y + 13, { size: 36, gap: 32, t0: m('ax') });
+    bitRow(ax, '11000000', 784, y + 13, { size: 36, gap: 32, t0: m('ax') });
+    mono(ax, 'AX = 00C0h', 1180, y + 12, { size: 32, anchor: 'start', fill: C_DATA, weight: 700 });
+    const top = rect(p, 772, y - 34, 36, 60, COL.task, { fill: 'none', sw: 3, o: 0 }); show(top, m('look'), .3);
+    show(lbl(p, 'top bit 1: C0h is negative as a byte', 910, y + 100, { size: 26, fill: COL.task, o: 0 }), m('look', .3));
+    const bad = rect(p, 336, y - 34, 288, 60, COL.bad, { fill: 'none', sw: 3, o: 0 }); show(bad, m('ah'), .3);
+    show(lbl(p, 'AH should be FFh, but it is 00h', 480, y + 100, { size: 26, fill: COL.bad, o: 0 }), m('ah', .3));
+    const cell = bitCell(p, 800, 660, 'OF', C_FLAG, 84); put(cell.g, { o: 0 }); show(cell.g, m('of'), .3); setBit(cell, 1, m('of', .4));
+    show(lbl(p, '+192 does not fit in a signed byte', 870, 672, { size: 26, fill: C_FLAG, anchor: 'start', o: 0 }), m('of', .8));
+  }],
+
+  ['q4', 'Your turn', () => {
+    panel(0);
+  }, { ask: done => quiz(SCREEN, [{
+    id: 'c-imulof', prompt: ['For each 8-bit IMUL, is OF = CF set? (AH must be a copy of AL’s top bit.)'],
+    build: grid([
+      { parts: ['10 × 5 = +50  →  AX = 0032h'], ans: ['0'], why: 'AL = 32h has top bit 0 and AH = 00h: a copy, so OF = 0.' },
+      { parts: ['−2 × 3 = −6  →  AX = FFFAh'], ans: ['0'], why: 'AL = FAh has top bit 1 and AH = FFh: a copy, so OF = 0.' },
+      { parts: ['48 × 4 = +192  →  AX = 00C0h'], ans: ['1'], why: 'AL = C0h has top bit 1, but AH = 00h: not a copy, so OF = 1.' },
+      { parts: ['−100 × 2 = −200  →  AX = FF38h'], ans: ['1'], why: 'AL = 38h has top bit 0, but AH = FFh: not a copy, so OF = 1.' },
+    ], [['0', 'OF = 0', null, '0'], ['1', 'OF = 1', null, '1']], { multi: false, text: true }),
+  }, {
+    id: 'c-imul16', prompt: ['mov ax,8760h · mov bx,100h · imul bx. What are DX, AX and OF?'],
+    build: choice([['DX = FF87h, AX = 6000h, OF = 1'], ['DX = 0087h, AX = 6000h, OF = 1'], ['DX = FF87h, AX = 6000h, OF = 0'], ['DX = FFFFh, AX = 6000h, OF = 0']], 0,
+      '8760h is negative as a signed word, so the product is negative: DX:AX = FF87 6000h. AX = 6000h has top bit 0, so DX should be 0000h; it is FF87h, so OF = 1.',
+      [null, '0087h is what unsigned MUL gives. IMUL keeps the sign: 8760h is negative.', 'DX should be 0000h (a copy of AX’s top bit, 0). It is FF87h, so OF = 1.', 'The upper half holds FF87h, part of the answer, not just sign copies.']),
+  }], done) }],
+
+  ['wrap', 'Summary', (m) => {
+    summary(panel(0), [['INC / DEC: ±1, and CF is never changed.', 'w1', C_DATA],
+      ['ADD / SUB: any operands except memory ← memory.', 'w2', C_DATA],
+      ['MUL / IMUL: AL, AX or EAX in; two registers out.', 'w3', C_ALU],
+      ['IMUL overflow: upper half ≠ copies of the sign bit.', 'w4', C_FLAG]], m);
+  }],
+
+  ['final1', 'Chapter practice', () => { panel(0); }, { ask: done => quiz(SCREEN, [{
+    id: 'p-cf', prompt: ['Which instruction never changes the carry flag?'],
+    build: choice([['INC'], ['ADD'], ['SUB'], ['MUL']], 0,
+      'INC and DEC change ZF, SF and OF but leave CF alone.',
+      [null, 'ADD sets CF on a carry out of the top bit.', 'SUB sets CF on a borrow.', 'MUL sets CF when the upper half is used.']),
+  }, {
+    id: 'p-mm', prompt: ['Which line is not allowed?'],
+    build: choice([['add [x],[y]'], ['add eax,[x]'], ['add [x],5'], ['add eax,ebx']], 0,
+      'Memory to memory is the one combination ADD and SUB do not allow.',
+      [null, 'Register ← memory is allowed.', 'Memory ← constant is allowed.', 'Register ← register is allowed.']),
+  }, {
+    id: 'p-where', prompt: ['Where does MUL put the product?'],
+    build: grid([
+      { parts: ['8-bit multiplier'], ans: ['ax'], why: 'AL × r/m8 → AX.' },
+      { parts: ['16-bit multiplier'], ans: ['dxax'], why: 'AX × r/m16 → DX:AX.' },
+      { parts: ['32-bit multiplier'], ans: ['edxeax'], why: 'EAX × r/m32 → EDX:EAX.' },
+    ], [['ax', 'AX', null, '1'], ['dxax', 'DX:AX', null, '2'], ['edxeax', 'EDX:EAX', null, '3']], { multi: false, text: true }),
+  }, {
+    id: 'p-mul16', prompt: ['mov ax,0300h · mov bx,0100h · mul bx. What are DX, AX and CF?'],
+    build: choice([['DX = 0003h, AX = 0000h, CF = 1'], ['DX = 0000h, AX = 0300h, CF = 0'], ['DX = 0000h, AX = 0003h, CF = 0'], ['DX = 0003h, AX = 0000h, CF = 0']], 0,
+      '0300h × 0100h = 30000h, which needs DX: DX = 0003h, AX = 0000h, and CF = 1.',
+      [null, '× 100h shifts 2 hex digits left: 0300h becomes 30000h.', 'The product grows, it does not shrink: 30000h.', 'DX holds part of the answer, so CF = 1.']),
+  }, {
+    id: 'p-imul', prompt: ['mov al,-3 · mov bl,4 · imul bl. What are AX and OF?'],
+    build: choice([['AX = FFF4h, OF = 0'], ['AX = FFF4h, OF = 1'], ['AX = 00F4h, OF = 1'], ['AX = 000Ch, OF = 0']], 0,
+      '−12 is FFF4h. AL = F4h has top bit 1 and AH = FFh is a copy of it, so the answer fits: OF = 0.',
+      [null, 'AH = FFh is exactly a copy of AL’s top bit (1), so OF = 0.', 'IMUL keeps the sign: AH becomes FFh, not 00h.', '−3 × 4 is −12, not +12.']),
+  }], done, 'Chapter practice') }],
+
+  ['finish', 'Finished', () => { panel(0); }, { ask: finishCard }],
+].map(([id, title, run, extra]) => ({ id, title, run, ...extra }));
+
+boot();
+</script>
+</body>
+</html>

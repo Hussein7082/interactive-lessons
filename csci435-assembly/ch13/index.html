@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arithmetic and the Flags — CSCI435 Assembly Language</title>
+<link rel="stylesheet" href="../lib/engine.css">
+<link rel="expect" href="#bar" blocking="render"><!-- hold the first frame until the player exists, so the page transition can run -->
+</head>
+<body>
+<script src="../lib/engine.js"></script>
+<script src="../brand.js"></script>
+<script src="../visibility.js"></script>
+<script src="../asm.js"></script>
+<script src="audio/en/timings.js"></script>
+<script>
+'use strict';
+const CHAPTER = { number: 13, label: '11.3', title: 'Arithmetic and the flags', minutes: 8, language: 'en' };
+// Play the narration straight from its <audio> elements, not through Web Audio: opened from disk (file://) or inside a
+// sandboxed frame, Web Audio turns a clip from another origin into silence. This lesson has no music or effects.
+window.AudioContext = undefined;
+
+// A flag cell that starts hidden and shows its first value at t0.
+function flag(p, x, y, name, v, t0, size = 84) {
+  const c = bitCell(p, x, y, name, C_FLAG, size);
+  put(c.g, { o: 0 }); show(c.g, t0, .3); setBit(c, v, t0 + .1);
+  return c;
+}
+// Column addition in binary: rows of bits right-aligned at x (the last bit's centre), 32 px apart.
+function bits(p, str, x, y, t0, { fill = COL.chalk, size = 38, gap = 32, hi = [] } = {}) {
+  const out = [];
+  [...str].forEach((ch, i) => {
+    const e = mono(p, ch, x - (str.length - 1 - i) * gap, y, { size, weight: 700, fill: hi.includes(i) ? COL.task : fill, o: 0 });
+    show(e, t0 + i * .02, .2);
+    out.push(e);
+  });
+  return out;
+}
+
+const BEATS = [
+  ['intro', 'Arithmetic and the flags', (m) => {
+    const p = panel(0);
+    titleCard(p, 'CSCI435 · Week 11 · Arithmetic Instructions', 'Arithmetic and the Flags');
+    [['11.1', 'add · subtract · multiply', COL.dim], ['11.2', 'divide · expressions', COL.dim], ['11.3', 'the flags', COL.task]].forEach(([n, s, c], i) => {
+      const g = appear(p, m('sub', .3), .5);
+      rect(g, 130 + i * 460, 500, 440, 110, c, { fill: mix(COL.board, c, i === 2 ? .18 : .05) });
+      mono(g, n, 160 + i * 460, 565, { size: 34, fill: c, anchor: 'start', weight: 700 });
+      lbl(g, s, 260 + i * 460, 565, { size: 25, anchor: 'start', fill: i === 2 ? COL.chalk : COL.dim });
+    });
+  }],
+
+  ['table', 'Four flags', (m) => {
+    const p = panel(0);
+    const h = appear(p, .2, .5);
+    lbl(h, 'set (1) when the destination …', 700, 140, { size: 26, fill: COL.dim, weight: 500, anchor: 'start' });
+    lbl(h, 'example', 1250, 140, { size: 26, fill: COL.dim, weight: 500, anchor: 'start' });
+    [['ZF', 'Zero', 'equals zero', '1 − 1 = 0', 'zf'], ['SF', 'Sign', 'is negative (top bit = 1)', '0 − 1 = −1', 'sf'],
+     ['CF', 'Carry', 'is out of range as unsigned', 'FFh + 1 (8-bit)', 'cf'], ['OF', 'Overflow', 'is out of range as signed', '7Fh + 1 (8-bit)', 'of']].forEach(([f, n, what, ex, mark], i) => {
+      const y = 190 + i * 110, g = appear(p, m(mark, -.2), .5);
+      rect(g, 140, y, 120, 76, C_FLAG); mono(g, f, 200, y + 51, { size: 36, fill: C_FLAG, weight: 700 });
+      lbl(g, n, 300, y + 50, { size: 30, anchor: 'start' });
+      lbl(g, what, 700, y + 50, { size: 30, anchor: 'start', weight: 500 });
+      mono(g, ex, 1250, y + 50, { size: 28, anchor: 'start', fill: COL.dim });
+    });
+    const mv = appear(p, m('mov'), .5);
+    rect(mv, 450, 650, 700, 76, COL.task, { fill: mix(COL.board, COL.task, .12) });
+    lbl(mv, 'MOV never changes the flags', 800, 700, { size: 32, fill: COL.task });
+  }],
+
+  ['zfsf', 'Zero and sign flags', (m) => {
+    const p = panel(0);
+    lbl(appear(p, .2), 'ZF: is the result zero?', 140, 130, { size: 28, fill: C_FLAG, anchor: 'start' });
+    const L = code(p, [['mov cx,1'], ['sub cx,1'], ['mov ax,0FFFFh'], ['inc ax'], ['inc ax']], 160, 210, { size: 30, lh: 60, w: 560, t0: .3 });
+    const note = (str, i, t0, x = 400) => show(mono(p, str, x, 210 + i * 60, { size: 26, anchor: 'start', fill: COL.task, o: 0 }), t0);
+    const zf = bitCell(p, 430, 560, 'ZF', C_FLAG, 90);
+    L.hl(0, m('z1')); L.hl(1, m('z1', 1.4)); note('; CX = 0', 1, m('z1', 2.4)); setBit(zf, 1, m('z1', 3.6));
+    L.hl(2, m('z2')); L.hl(3, m('z2', 2.4)); note('; AX = 0', 3, m('z2', 3.6)); pulse(zf.g, m('z2', 4.4), 1.25);
+    L.hl(4, m('z3')); note('; AX = 1', 4, m('z3', .8)); setBit(zf, 0, m('z3', 1.8));
+    L.off(m('s1'));
+    lbl(appear(p, m('s1', -.3)), 'SF: is the result negative?', 880, 130, { size: 28, fill: C_FLAG, anchor: 'start' });
+    const R = code(p, [['mov al,0'], ['sub al,1'], ['add al,2']], 900, 210, { size: 30, lh: 60, w: 520, t0: m('s1', -.3) });
+    const sf = bitCell(p, 1160, 560, 'SF', C_FLAG, 90);
+    put(sf.g, { o: 0 }); show(sf.g, m('s1'), .3);
+    R.hl(0, m('s1')); R.hl(1, m('s1', 2.2));
+    const b1 = G(p, { o: 0 }); show(b1, m('s1', 3), .3); bits(b1, '11111111', 1340, 410, m('s1', 3), { hi: [0] }); hide(b1, m('s2', .6), .3);
+    setBit(sf, 1, m('s1', 4.2));
+    R.hl(2, m('s2')); const b2 = G(p, { o: 0 }); show(b2, m('s2', .8), .3); bits(b2, '00000001', 1340, 410, m('s2', .8), { hi: [0] });
+    setBit(sf, 0, m('s2', 1.6));
+    show(mono(p, 'AL =', 980, 410, { size: 30, anchor: 'end', fill: COL.dim, o: 0 }), m('s1', 3));
+    draw(path(p, 'M1116 430C1116 470 1160 470 1160 505', { stroke: COL.task, 'stroke-width': 3, fill: 'none' }, { d: 0 }), m('copy'), .5);
+    show(lbl(p, 'SF = copy of the top bit', 1160, 680, { size: 26, fill: COL.task, o: 0 }), m('copy', .3));
+  }],
+
+  ['carry', 'The carry flag', (m) => {
+    const p = panel(0);
+    [['ADD', 'carry out of the top bit', 'add'], ['SUB', '1 if we had to borrow', 'sub'], ['INC / DEC', 'never change CF', 'inc'], ['NEG', 'CF = 1 if the operand is not zero', 'neg']].forEach(([op, s, mark], i) => {
+      const y = 140 + i * 72, g = appear(p, m(mark, -.2), .4);
+      mono(g, op, 160, y + 40, { size: 30, anchor: 'start', weight: 700, fill: C_ALU });
+      lbl(g, s, 420, y + 40, { size: 28, anchor: 'start', weight: 500 });
+    });
+    // FFh + 1
+    const e1 = appear(p, m('ex1'), .4);
+    lbl(e1, 'mov al,0FFh · add al,1', 420, 470, { size: 24, fill: COL.dim, font: MONO });
+    bits(e1, '11111111', 610, 530, m('ex1'));
+    bits(e1, '00000001', 610, 580, m('ex1', .2)); mono(e1, '+', 340, 580, { size: 38 });
+    path(e1, 'M350 598H630', { stroke: COL.chalk, 'stroke-width': 2 });
+    const r1 = bits(p, '00000000', 610, 645, m('ex1r'));
+    const c1 = mono(p, '1', 354, 645, { size: 38, weight: 700, fill: COL.bad, o: 0 }); show(c1, m('ex1r', .8), .3); pulse(c1, m('ex1r', 1.1));
+    show(lbl(p, 'carry out', 300, 700, { size: 22, fill: COL.bad, o: 0 }), m('ex1r', 1));
+    flag(p, 720, 610, 'CF', 1, m('ex1r', 1.8), 76);
+    // 2 − 3
+    const e2 = appear(p, m('ex2'), .4);
+    lbl(e2, 'mov al,2 · sub al,3', 1130, 470, { size: 24, fill: COL.dim, font: MONO });
+    mono(e2, '2 − 3', 1060, 560, { size: 44, weight: 700 });
+    show(mono(p, '= FFh', 1060, 630, { size: 44, weight: 700, fill: COL.task, o: 0 }), m('ex2', 1.5));
+    show(lbl(p, 'borrow', 1060, 690, { size: 24, fill: COL.bad, o: 0 }), m('ex2r'));
+    flag(p, 1330, 610, 'CF', 1, m('ex2r', .5), 76);
+  }],
+
+  ['q1', 'Your turn', () => { panel(0); }, { ask: done => quiz(SCREEN, [{
+    id: 'c-flags', prompt: ['Which flags are set (1) after each line? Leave a row empty if all three are clear.'],
+    build: grid([
+      { parts: ['mov ax,00FFh · add ax,1  →  AX = 0100h'], ans: [], why: 'Not zero, top bit 0, no carry out of 16 bits: all clear.' },
+      { parts: ['then sub ax,1  →  AX = 00FFh'], ans: [], why: 'Not zero, positive, no borrow: all clear.' },
+      { parts: ['then add al,1  →  AL = 00h'], ans: ['zf', 'cf'], why: 'FFh + 1 in 8 bits: zero (ZF) with a carry out (CF).' },
+      { parts: ['mov bh,6Ch · add bh,95h  →  BH = 01h'], ans: ['cf'], why: '6Ch + 95h = 101h: the 1 carries out (CF); BH = 01h is not zero or negative.' },
+      { parts: ['mov al,2 · sub al,3  →  AL = FFh'], ans: ['sf', 'cf'], why: 'A borrow (CF), and FFh has its top bit set (SF).' },
+    ], [['sf', 'SF', C_FLAG, '1'], ['zf', 'ZF', C_FLAG, '2'], ['cf', 'CF', C_FLAG, '3']], { multi: true, text: true }),
+  }], done) }],
+
+  ['overflow', 'The overflow flag', (m) => {
+    const p = panel(0);
+    const g = appear(p, m('ex'), .4);
+    lbl(g, 'mov al,+127 · add al,1', 640, 140, { size: 26, fill: COL.dim, font: MONO });
+    bits(g, '01111111', 720, 220, m('ex'), { hi: [0] }); lbl(g, '+127  (7Fh)', 800, 220, { size: 30, anchor: 'start' });
+    bits(g, '00000001', 720, 280, m('ex', .2)); lbl(g, '+1', 800, 280, { size: 30, anchor: 'start' }); mono(g, '+', 450, 280, { size: 38 });
+    path(g, 'M460 300H740', { stroke: COL.chalk, 'stroke-width': 2 });
+    const r = G(p, { o: 0 }); show(r, m('res'), .3);
+    bits(r, '10000000', 720, 350, m('res'), { hi: [0] });
+    mono(r, 'AL = 80h', 800, 350, { size: 30, anchor: 'start', fill: COL.task });
+    show(lbl(p, 'should be +128, but a signed byte stops at +127', 640, 420, { size: 26, fill: COL.dim, o: 0 }), m('why', .5));
+    show(lbl(p, '80h reads as −128: wrong sign', 1060, 350, { size: 26, fill: COL.bad, anchor: 'start', o: 0 }), m('read'));
+    flag(p, 1250, 230, 'OF', 1, m('of'), 90);
+    [['positive + positive → negative', 'OF = 1', COL.bad, 'rule'], ['negative + negative → positive', 'OF = 1', COL.bad, 'rule2'], ['positive + negative', 'never overflows', COL.good, 'rule3']].forEach(([a, b, c, mark], i) => {
+      const y = 520 + i * 72, h = appear(p, m(mark), .4);
+      lbl(h, a, 330, y, { size: 30, anchor: 'start' });
+      lbl(h, b, 900, y, { size: 30, anchor: 'start', fill: c });
+    });
+  }],
+
+  ['q2', 'Your turn', () => { panel(0); }, { ask: done => quiz(SCREEN, [{
+    id: 'c-of', prompt: ['What is OF after each ADD (8-bit)?'],
+    build: grid([
+      { parts: ['mov al,80h · add al,92h'], ans: ['1'], why: 'Two negatives gave a positive (12h): OF = 1.' },
+      { parts: ['mov al,-2 · add al,+127'], ans: ['0'], why: 'Different signs can never overflow: OF = 0.' },
+      { parts: ['mov al,40h · add al,40h'], ans: ['1'], why: 'Two positives gave a negative (80h): OF = 1.' },
+    ], [['0', 'OF = 0', null, '0'], ['1', 'OF = 1', null, '1']], { multi: false, text: true }),
+  }], done) }],
+
+  ['hardware', 'Hardware viewpoint', (m) => {
+    const p = panel(0);
+    show(lbl(p, 'The CPU cannot tell signed from unsigned.', 800, 150, { size: 36, o: 0 }), m('cant'));
+    const both = appear(p, m('both'), .4);
+    lbl(both, 'it always sets both', 800, 210, { size: 26, fill: COL.dim, weight: 500 });
+    const card = (x, a, b, mark) => {
+      const g = appear(p, m(mark), .4);
+      rect(g, x, 270, 420, 100, C_FLAG, { fill: mix(COL.board, C_FLAG, .1) });
+      lbl(g, a, x + 30, 332, { size: 30, anchor: 'start' });
+      mono(g, b, x + 390, 334, { size: 36, anchor: 'end', fill: C_FLAG, weight: 700 });
+    };
+    card(330, 'unsigned →', 'CF', 'u'); card(850, 'signed →', 'OF', 's');
+    show(lbl(p, 'you choose which to check', 800, 420, { size: 26, fill: COL.task, o: 0 }), m('you'));
+    const q = panel(m('how', -.4));
+    const f = appear(q, m('how', -.1), .4);
+    lbl(f, 'ADD:', 300, 150, { size: 30, anchor: 'start', fill: C_ALU });
+    mono(f, 'CF = carry out of the MSB', 420, 150, { size: 30, anchor: 'start' });
+    show(mono(q, 'OF = carry out XOR carry in', 420, 205, { size: 30, anchor: 'start', o: 0 }), m('ofhow'));
+    // 7Fh + 1, with the carries into and out of bit 7
+    const d = appear(q, m('demo'), .4);
+    bits(d, '01111111', 900, 400, m('demo'));
+    bits(d, '00000001', 900, 455, m('demo', .1)); mono(d, '+', 630, 455, { size: 38 });
+    path(d, 'M640 475H920', { stroke: COL.chalk, 'stroke-width': 2 });
+    bits(d, '10000000', 900, 530, m('demo', .3), { hi: [0] });
+    const cin = mono(q, '1', 676, 330, { size: 30, weight: 700, fill: COL.task, o: 0 }); show(cin, m('demo', .8));
+    show(lbl(q, 'carry in = 1', 676, 295, { size: 22, fill: COL.task, o: 0 }), m('demo', .8));
+    const cout = mono(q, '0', 610, 330, { size: 30, weight: 700, fill: COL.dim, o: 0 }); show(cout, m('demo', 2.2));
+    show(lbl(q, 'carry out = 0', 520, 295, { size: 22, fill: COL.dim, o: 0 }), m('demo', 2.2));
+    show(mono(q, 'OF = 0 XOR 1 = 1', 1160, 430, { size: 32, fill: C_FLAG, weight: 700, o: 0 }), m('demo', 5));
+    show(mono(q, 'CF = 0', 1160, 485, { size: 32, fill: COL.dim, weight: 700, o: 0 }), m('demo', 5.5));
+    const s = appear(q, m('sub'), .4);
+    rect(s, 300, 620, 1000, 80, C_ALU, { fill: mix(COL.board, C_ALU, .1) });
+    lbl(s, 'SUB = ADD the negated source, then CF = NOT carry out', 800, 670, { size: 28 });
+  }],
+
+  ['parity', 'The parity flag', (m) => {
+    const p = panel(0);
+    show(lbl(p, 'PF looks at the lowest byte of the result and counts its 1 bits', 800, 130, { size: 30, o: 0 }), m('rule'));
+    show(lbl(p, 'even count → PF = 1', 800, 185, { size: 30, fill: C_FLAG, o: 0 }), m('even'));
+    const row = (y, ins, b, n, v, mk0, mk1) => {
+      const g = appear(p, m(mk0), .4);
+      mono(g, ins, 200, y, { size: 30, anchor: 'start' });
+      bits(g, b, 900, y, m(mk0, 1), { hi: [...b].map((c, i) => c === '1' ? i : -1) });
+      mono(g, 'AL =', 620, y, { size: 30, anchor: 'end', fill: COL.dim });
+      lbl(g, `${n} ones · ${n % 2 ? 'odd' : 'even'}`, 960, y, { size: 30, anchor: 'start', fill: COL.task });
+      flag(p, 1340, y - 12, 'PF', v, m(mk1), 80);
+    };
+    show(mono(p, 'mov al,10001100b', 200, 280, { size: 30, anchor: 'start', fill: COL.dim, o: 0 }), m('ex1', -.3));
+    row(360, 'add al,00000010b', '10001110', 4, 1, 'ex1', 'p1');
+    row(520, 'sub al,10000000b', '00001110', 3, 0, 'ex2', 'p2');
+  }],
+
+  ['q3', 'Your turn', () => {
+    const p = panel(0);
+    show(mono(p, 'mov al,3 · add al,4', 800, 300, { size: 50, weight: 700, o: 0 }), .2);
+  }, { ask: done => quiz(BAND, [{
+    id: 'c-pf', prompt: ['What is PF?'],
+    build: choice([['PF = 0'], ['PF = 1']], 0,
+      'AL = 7 = 00000111b: three 1 bits, an odd count, so PF = 0.',
+      [null, 'Count the 1 bits of 7 = 00000111b: three, which is odd.']),
+  }], done) }],
+
+  ['wrap', 'Summary', (m) => {
+    summary(panel(0), [['ZF: the result is zero.  SF: copies its top bit.', 'w1', C_FLAG],
+      ['CF: unsigned trouble (a carry or a borrow).', 'w2', C_FLAG],
+      ['OF: signed trouble (the sign came out wrong).', 'w3', C_FLAG],
+      ['Unsigned → MUL, DIV, check CF.  Signed → IMUL, IDIV, check OF.', 'w4', COL.task]], m);
+  }],
+
+  ['final1', 'Chapter practice', () => { panel(0); }, { ask: done => quiz(SCREEN, [{
+    id: 'p-zf', prompt: ['Which line sets ZF?'],
+    build: choice([['sub ax,ax'], ['mov ax,0'], ['add ax,1  (AX = 0001h)'], ['inc ax  (AX = 0000h)']], 0,
+      'Any number minus itself is zero, so ZF = 1.',
+      [null, 'MOV never changes the flags.', '1 + 1 = 2, not zero.', '0 + 1 = 1, not zero.']),
+  }, {
+    id: 'p-incf', prompt: ['AL = FFh and CF = 0. After inc al, what is CF?'],
+    build: choice([['0: INC never changes CF'], ['1: a carry came out of the top bit']], 0,
+      'AL becomes 00h and ZF = 1, but INC leaves CF as it was.',
+      [null, 'That is what ADD al,1 would do. INC never touches CF.']),
+  }, {
+    id: 'p-sub', prompt: ['mov al,5 · sub al,7. Which flags are set?'],
+    build: choice([['SF and CF'], ['OF only'], ['ZF and CF'], ['SF only']], 0,
+      '5 − 7 = −2 = FEh: negative (SF) and a borrow (CF). No signed overflow.',
+      [null, '5 and 7 are small: the signed answer −2 is right, so OF = 0.', 'The result is FEh, not zero.', 'Going below zero as unsigned is a borrow: CF = 1 too.']),
+  }, {
+    id: 'p-never', prompt: ['Which addition can never overflow?'],
+    build: choice([['positive + negative'], ['positive + positive'], ['negative + negative']], 0,
+      'Adding numbers of different signs moves toward zero, so the result always fits.',
+      [null, 'Two positives can give a negative: 40h + 40h = 80h.', 'Two negatives can give a positive: 80h + 92h = 12h.']),
+  }, {
+    id: 'p-check', prompt: ['Which flag do you check?'],
+    build: grid([
+      { parts: ['unsigned numbers (MUL, DIV)'], ans: ['cf'], why: 'Unsigned trouble shows in CF.' },
+      { parts: ['signed numbers (IMUL, IDIV)'], ans: ['of'], why: 'Signed trouble shows in OF.' },
+    ], [['cf', 'CF', C_FLAG, '1'], ['of', 'OF', C_FLAG, '2']], { multi: false, text: true }),
+  }, {
+    id: 'p-pf', prompt: ['The result’s lowest byte is 11110000b. What is PF?'],
+    build: choice([['PF = 1'], ['PF = 0']], 0,
+      'Four 1 bits: an even count sets PF.',
+      [null, 'Count them: four 1 bits, which is even.']),
+  }], done, 'Chapter practice') }],
+
+  ['finish', 'Finished', () => { panel(0); }, { ask: finishCard }],
+].map(([id, title, run, extra]) => ({ id, title, run, ...extra }));
+
+boot();
+</script>
+</body>
+</html>

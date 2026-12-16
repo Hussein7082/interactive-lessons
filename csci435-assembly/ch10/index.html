@@ -1,0 +1,540 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Registers and Flags — CSCI435 Assembly Language</title>
+<link rel="stylesheet" href="../lib/engine.css">
+<link rel="expect" href="#bar" blocking="render"><!-- hold the first frame until the player exists, so the page transition can run -->
+</head>
+<body>
+<script src="../lib/engine.js"></script>
+<script src="../brand.js"></script>
+<script src="../visibility.js"></script>
+<script src="audio/en/timings.js"></script>
+<script>
+'use strict';
+const CHAPTER = { number: 10, title: 'Registers and flags', minutes: 8, language: 'en', next: '../ch11/' };
+// Play the narration straight from its <audio> elements, not through Web Audio: opened from disk (file://) or inside a
+// sandboxed frame, Web Audio turns a clip from another origin into silence. This lesson has no music or effects.
+window.AudioContext = undefined;
+
+/* ---------- colours that mean something (same across the book) ---------- */
+const C_DATA = COL.int, C_PTR = COL.whole, C_IDX = COL.rat, C_FLAG = COL.irr, C_SEG = COL.real, C_ALU = COL.nat;
+const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
+
+/* ---------- chapter drawing helpers ---------- */
+const rect = (p, x, y, w, h, c, { fill, sw = 2.5, rx = 10, o } = {}) => {
+  const r = mk('rect', { x, y, width: w, height: h, rx, fill: fill ?? mix(COL.board, c, .14), stroke: c, 'stroke-width': sw }, p);
+  if (o !== undefined) put(r, { o });
+  return r;
+};
+const lbl = (p, str, x, y, { size = 30, fill = COL.chalk, anchor = 'middle', weight = 600, font, o = 1 } = {}) =>
+  T(p, str, { x, y, size, fill, anchor, weight, font, o });
+const appear = (p, t0, d = .5) => { const g = G(p, { o: 0 }); show(g, t0, d); return g; };
+// A line with an arrowhead, drawn on from (x1,y1) to (x2,y2).
+function pointer(p, x1, y1, x2, y2, c, t0, { w = 3.5, dur = .5 } = {}) {
+  const g = G(p);
+  draw(path(g, `M${x1} ${y1}L${x2} ${y2}`, { stroke: c, 'stroke-width': w, fill: 'none', 'stroke-linecap': 'round' }, { d: 0 }), t0, dur);
+  const a = Math.atan2(y2 - y1, x2 - x1), L = 16, s = .5;
+  const hx = (k) => x2 - L * Math.cos(a + k * s), hy = (k) => y2 - L * Math.sin(a + k * s);
+  show(path(g, `M${hx(1)} ${hy(1)}L${x2} ${y2}L${hx(-1)} ${hy(-1)}`, { stroke: c, 'stroke-width': w, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, { o: 0 }), t0 + dur - .1, .2);
+  return g;
+}
+// Values that replace each other in one place (a register's contents changing).
+function values(p, list, times, x, y, { size = 40, fill = COL.chalk, font = MONO, weight = 700, anchor = 'middle' } = {}) {
+  const els = list.map(v => T(p, v, { x, y, size, fill, font, weight, anchor, o: 0 }));
+  els.forEach((e, i) => { show(e, times[i], .25); if (i + 1 < els.length) hide(e, times[i + 1], .2); });
+  return els;
+}
+// One flag bit: a labelled cell whose 0 or 1 lights up.
+function bitCell(p, x, y, name, c = C_FLAG, size = 96) {
+  const g = G(p, { x, y });
+  const r = rect(g, -size / 2, -size / 2, size, size, COL.faint, { fill: mix(COL.board, COL.faint, .15), rx: 12 });
+  lbl(g, name, 0, -size / 2 - 14, { size: 26, fill: c, font: MONO });
+  const zero = T(g, '0', { x: 0, y: 17, size: 50, fill: COL.dim, font: MONO, weight: 700, anchor: 'middle', o: 0 });
+  const one = T(g, '1', { x: 0, y: 17, size: 50, fill: COL.board, font: MONO, weight: 700, anchor: 'middle', o: 0 });
+  return { g, r, zero, one, c };
+}
+function setBit(cell, v, t0) {
+  if (v) { hide(cell.zero, t0, .2); show(cell.one, t0, .25); tw(cell.r, { c_fill: cell.c, c_stroke: cell.c }, t0, .3); pop(cell.g, t0, .4); }
+  else { hide(cell.one, t0, .2); show(cell.zero, t0, .25); tw(cell.r, { c_fill: mix(COL.board, COL.faint, .15), c_stroke: COL.faint }, t0, .3); }
+}
+// A 32-bit register bar, bit 31 on the left; returns x of a bit boundary.
+const BAR = { x: 220, w: 1160 };
+const bitX = b => BAR.x + BAR.w * (31 - b + 1) / 32;      // left edge of bit b's cell... right edge of bit b+1
+function regBar(p, y, h, c, name, t0) {
+  const g = appear(p, t0, .6);
+  rect(g, BAR.x, y, BAR.w, h, c, { rx: 8 });
+  lbl(g, name, BAR.x - 24, y + h / 2 + 12, { size: 34, fill: c, anchor: 'end', font: MONO, weight: 700 });
+  return g;
+}
+
+/* ---------- beats: [id, title, run(m, D), { ask }?] ---------- */
+const BEATS = [
+  ['intro', 'Registers and flags', (m, D) => {
+    const p = panel(0);
+    const t = appear(p, .2, .9);
+    lbl(t, 'CSCI435 · Week 10 · Assembly Language', 800, 250, { size: 28, fill: COL.dim, weight: 500 });
+    lbl(t, 'Registers and Flags', 800, 350, { size: 88 });
+    const sub = lbl(p, 'fast storage inside the CPU, and the bits that report what happened', 800, 440, { size: 32, fill: COL.dim, weight: 500, o: 0 });
+    show(sub, m('sub'));
+    // a register whose bits flicker into place
+    const bits = '0001 0010 0011 0100'.split('');
+    let k = 0;
+    bits.forEach((ch, i) => {
+      if (ch === ' ') return;
+      const x = 560 + i * 31;
+      const c = i < 9 ? COL.faint : C_DATA;
+      show(T(p, ch, { x, y: 590, size: 40, fill: ch === '1' ? C_DATA : COL.faint, font: MONO, weight: 700, anchor: 'middle', o: 0 }), m('sub', .4 + k++ * .06), .2);
+    });
+    show(lbl(p, 'AX', 520, 590, { size: 30, fill: C_DATA, font: MONO, anchor: 'end', o: 0 }), m('sub', .3));
+  }],
+
+  ['why', 'Why registers?', (m) => {
+    const p = panel(0);
+    // CPU chip
+    const cpu = appear(p, .2, .6);
+    rect(cpu, 180, 170, 620, 440, C_ALU, { fill: mix(COL.board, C_ALU, .07), rx: 18 });
+    lbl(cpu, 'CPU', 230, 220, { size: 32, fill: C_ALU, anchor: 'start', weight: 700 });
+    const alu = G(cpu, { x: 330, y: 330 });
+    rect(alu, -90, -50, 180, 100, C_ALU, { rx: 12 });
+    lbl(alu, 'ALU', 0, 12, { size: 34, fill: C_ALU, font: MONO, weight: 700 });
+    // RAM
+    const ram = appear(p, m('ram'), .6);
+    rect(ram, 1140, 250, 300, 280, COL.dim, { fill: mix(COL.board, COL.dim, .1), rx: 14 });
+    lbl(ram, 'RAM', 1290, 300, { size: 34, fill: COL.dim, weight: 700 });
+    for (let i = 0; i < 6; i++) rect(ram, 1180, 325 + i * 32, 220, 24, COL.faint, { rx: 4, sw: 1.5 });
+    // data bus and a slow trip
+    draw(path(p, 'M800 390H1140', { stroke: COL.dim, 'stroke-width': 6, fill: 'none' }, { d: 0 }), m('bus'), .6);
+    show(lbl(p, 'data bus', 970, 370, { size: 26, fill: COL.dim, weight: 500, o: 0 }), m('bus', .3));
+    const pk = mk('circle', { cx: 0, cy: 0, r: 13, fill: C_DATA }, p); put(pk, { x: 1140, y: 390, o: 0 });
+    show(pk, m('bus', .4), .2); tw(pk, { x: 800 }, m('bus', .6), 1.8, io); hide(pk, m('bus', 2.3), .2);
+    show(lbl(p, 'slow trip', 970, 430, { size: 24, fill: COL.bad, weight: 600, o: 0 }), m('bus', 1));
+    // registers inside the chip
+    const names = ['EAX', 'EBX', 'ECX', 'EDX', 'ESI', 'EDI', 'ESP', 'EBP'];
+    const regEls = names.map((n, i) => {
+      const g = G(p, { x: 500 + (i % 2) * 140, y: 250 + Math.floor(i / 2) * 82, o: 0, s: .8 });
+      rect(g, 0, 0, 120, 58, C_DATA, { rx: 8 });
+      lbl(g, n, 60, 39, { size: 26, fill: C_DATA, font: MONO, weight: 700 });
+      tw(g, { o: 1, s: 1 }, m('regs', i * .08), .4, back);
+      return g;
+    });
+    show(lbl(p, 'registers', 630, 595, { size: 28, fill: C_DATA, o: 0 }), m('regs', .7));
+    // fast trips between a register and the ALU
+    const q = mk('circle', { cx: 0, cy: 0, r: 11, fill: C_DATA }, p); put(q, { x: 560, y: 280, o: 0 });
+    show(q, m('fast'), .15);
+    [0, .5, 1, 1.5].forEach((d, i) => tw(q, i % 2 ? { x: 560, y: 280 } : { x: 400, y: 330 }, m('fast', .1 + d), .4, io));
+    hide(q, m('fast', 2.1), .2);
+    show(lbl(p, 'no trip to memory', 330, 420, { size: 24, fill: COL.good, weight: 600, o: 0 }), m('fast', .5));
+    // only a few
+    const few = appear(p, m('few'), .5);
+    path(few, 'M480 240V545', { stroke: COL.task, 'stroke-width': 3, fill: 'none' });
+    lbl(few, 'a limited number', 490, 680, { size: 30, fill: COL.task });
+    path(few, 'M490 650L560 590', { stroke: COL.task, 'stroke-width': 2.5, fill: 'none' });
+  }],
+
+  ['groups', 'Three groups', (m) => {
+    const p = panel(0);
+    const top = appear(p, .2, .5);
+    rect(top, 600, 110, 400, 80, COL.chalk, { fill: mix(COL.board, COL.chalk, .08) });
+    lbl(top, 'IA-32 registers', 800, 163, { size: 36 });
+    const cnt = appear(p, m('count'), .5);
+    lbl(cnt, '10 × 32-bit', 1080, 145, { size: 28, fill: COL.dim, anchor: 'start', weight: 500 });
+    lbl(cnt, '6 × 16-bit', 1080, 182, { size: 28, fill: COL.dim, anchor: 'start', weight: 500 });
+    const node = (x, y, w, str, c, t0) => {
+      const g = appear(p, t0, .5);
+      rect(g, x - w / 2, y - 40, w, 80, c);
+      lbl(g, str, x, y + 11, { size: 32, fill: c });
+      return g;
+    };
+    const link = (x1, y1, x2, y2, t0, c = COL.faint) => draw(path(p, `M${x1} ${y1}C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`, { stroke: c, 'stroke-width': 3, fill: 'none' }, { d: 0 }), t0, .5);
+    link(800, 190, 420, 330, m('gen')); node(420, 370, 300, 'General', COL.chalk, m('gen', .2));
+    link(420, 410, 200, 540, m('data')); node(200, 580, 220, 'Data', C_DATA, m('data', .2));
+    link(420, 410, 420, 540, m('ptr')); node(420, 580, 220, 'Pointer', C_PTR, m('ptr', .2));
+    link(420, 410, 640, 540, m('idx')); node(640, 580, 220, 'Index', C_IDX, m('idx', .2));
+    link(800, 190, 960, 330, m('ctl')); node(960, 370, 260, 'Control', C_FLAG, m('ctl', .2));
+    show(lbl(p, 'the flags', 960, 460, { size: 26, fill: C_FLAG, weight: 500, o: 0 }), m('ctl', 1));
+    link(800, 190, 1300, 330, m('seg')); node(1300, 370, 260, 'Segment', C_SEG, m('seg', .2));
+    show(lbl(p, 'CS · DS · SS', 1300, 460, { size: 26, fill: C_SEG, font: MONO, weight: 500, o: 0 }), m('seg', 1));
+  }],
+
+  ['data', 'EAX, AX, AH, AL', (m) => {
+    const p = panel(0);
+    const y = 330, h = 100;
+    regBar(p, y, h, C_DATA, 'EAX', m('eax', -.3));
+    // bit numbers
+    const nums = appear(p, m('eax', .4), .5);
+    [[31, 'start'], [16, 'end'], [15, 'start'], [8, 'end'], [7, 'start'], [0, 'end']].forEach(([b, a]) => {
+      const x = a === 'start' ? bitX(b + 1) + 6 : bitX(b) - 6;
+      lbl(nums, String(b), x, y - 14, { size: 22, fill: COL.dim, anchor: a, weight: 500, font: MONO });
+    });
+    show(lbl(p, '32 bits', 510, 270, { size: 26, fill: COL.dim, weight: 500, o: 0 }), m('eax', .6));
+    // AX = lower 16
+    const ax = appear(p, m('ax'), .5);
+    rect(ax, bitX(16), y, BAR.w / 2, h, C_DATA, { fill: mix(COL.board, C_DATA, .32), rx: 8, sw: 4 });
+    draw(path(p, `M${bitX(16)} ${y + h + 18}H${bitX(0)}`, { stroke: C_DATA, 'stroke-width': 3, fill: 'none' }, { d: 0 }), m('ax', .2), .5);
+    show(lbl(p, 'AX  (lower 16 bits)', (bitX(16) + bitX(0)) / 2, y + h + 58, { size: 28, fill: C_DATA, font: MONO, o: 0 }), m('ax', .4));
+    // AH | AL
+    draw(path(p, `M${bitX(8)} ${y}V${y + h}`, { stroke: C_DATA, 'stroke-width': 4, fill: 'none' }, { d: 0 }), m('split'), .4);
+    show(lbl(p, 'AH', (bitX(16) + bitX(8)) / 2, y - 50, { size: 30, fill: C_DATA, font: MONO, weight: 700, o: 0 }), m('ah'));
+    show(lbl(p, 'high byte', (bitX(16) + bitX(8)) / 2, y - 84, { size: 22, fill: COL.dim, weight: 500, o: 0 }), m('ah', .2));
+    show(lbl(p, 'AL', (bitX(8) + bitX(0)) / 2, y - 50, { size: 30, fill: C_DATA, font: MONO, weight: 700, o: 0 }), m('al'));
+    show(lbl(p, 'low byte', (bitX(8) + bitX(0)) / 2, y - 84, { size: 22, fill: COL.dim, weight: 500, o: 0 }), m('al', .2));
+    // a value, one hex digit per 4 bits
+    const hex = '12345678'.split('');
+    const digs = hex.map((d, i) => {
+      const x = BAR.x + BAR.w * (i + .5) / 8;
+      const e = T(p, d, { x, y: y + 68, size: 52, fill: COL.chalk, font: MONO, weight: 700, anchor: 'middle', o: 0 });
+      show(e, m('al', 2.2 + i * .07), .25);
+      return e;
+    });
+    show(lbl(p, 'EAX = 12345678h', 510, 620, { size: 34, fill: COL.chalk, font: MONO, o: 0 }), m('al', 2.4));
+    const res = (str, x, y, t0) => show(lbl(p, str, x, y, { size: 34, fill: C_DATA, font: MONO, weight: 700, o: 0 }), t0);
+    res('AX = 5678h', 1090, 620, m('val_ax'));
+    digs.slice(4).forEach(e => pulse(e, m('val_ax'), .6));
+    res('AH = 56h', 945, 690, m('val_ah'));
+    digs.slice(4, 6).forEach(e => pulse(e, m('val_ah'), .6));
+    res('AL = 78h', 1235, 690, m('val_al'));
+    digs.slice(6).forEach(e => pulse(e, m('val_al'), .6));
+  }],
+
+  ['jobs', 'Four data registers', (m) => {
+    const p = panel(0);
+    const rows = [['EAX', 'AX', 'AH', 'AL', 'Accumulator', 'I/O, most arithmetic', 'j_ax'],
+      ['EBX', 'BX', 'BH', 'BL', 'Base', 'indexed addressing', 'j_bx'],
+      ['ECX', 'CX', 'CH', 'CL', 'Counter', 'loop count', 'j_cx'],
+      ['EDX', 'DX', 'DH', 'DL', 'Data', 'with AX in big × and ÷', 'j_dx']];
+    const x0 = 270, w = 560, hh = 78;
+    rows.forEach(([e, x, hi, lo, role, job, mark], i) => {
+      const y = 170 + i * 120;
+      const g = appear(p, i === 0 ? .2 : m('four', .3 + i * .25), .5);
+      rect(g, x0, y, w, hh, C_DATA, { fill: mix(COL.board, C_DATA, .08), rx: 8 });
+      rect(g, x0 + w / 2, y, w / 4, hh, C_DATA, { fill: mix(COL.board, C_DATA, .28), rx: 0, sw: 2 });
+      rect(g, x0 + w * 3 / 4, y, w / 4, hh, C_DATA, { fill: mix(COL.board, C_DATA, .28), rx: 0, sw: 2 });
+      lbl(g, e, x0 - 20, y + 50, { size: 30, fill: C_DATA, font: MONO, anchor: 'end', weight: 700 });
+      lbl(g, hi, x0 + w * 5 / 8, y + 50, { size: 28, fill: COL.chalk, font: MONO });
+      lbl(g, lo, x0 + w * 7 / 8, y + 50, { size: 28, fill: COL.chalk, font: MONO });
+      const r = appear(p, m(mark), .5);
+      lbl(r, x, x0 + w + 40, y + 36, { size: 32, fill: C_DATA, font: MONO, anchor: 'start', weight: 700 });
+      lbl(r, role, x0 + w + 130, y + 36, { size: 32, fill: COL.chalk, anchor: 'start' });
+      lbl(r, job, x0 + w + 130, y + 70, { size: 24, fill: COL.dim, anchor: 'start', weight: 500 });
+    });
+  }],
+
+  ['q1', 'Quick check', () => {
+    const p = panel(0);
+    const y = 300, h = 100;
+    regBar(p, y, h, C_DATA, 'EAX', .2);
+    'A1B2C3D4'.split('').forEach((d, i) => show(T(p, d, { x: BAR.x + BAR.w * (i + .5) / 8, y: y + 68, size: 52, fill: COL.chalk, font: MONO, weight: 700, anchor: 'middle', o: 0 }), .4 + i * .05, .25));
+    draw(path(p, `M${bitX(16)} ${y}V${y + h}M${bitX(8)} ${y}V${y + h}`, { stroke: C_DATA, 'stroke-width': 3, fill: 'none' }, { d: 0 }), .6, .4);
+    [[31, 'start'], [16, 'end'], [15, 'start'], [8, 'end'], [7, 'start'], [0, 'end']].forEach(([b, a]) =>
+      show(lbl(p, String(b), a === 'start' ? bitX(b + 1) + 6 : bitX(b) - 6, y - 14, { size: 22, fill: COL.dim, anchor: a, weight: 500, font: MONO, o: 0 }), .5));
+  }, { ask: done => quiz(BAND, [{
+    id: 'c-ah', prompt: ['EAX holds A1B2C3D4h. What does AH hold?'],
+    build: choice([['C3h'], ['D4h'], ['B2h'], ['C3D4h']], 0,
+      'AX is the lower 16 bits, C3D4h. AH is its high byte: C3h.',
+      [null, 'D4h is the lowest byte: that is AL.', 'B2h sits in the upper half of EAX, outside AX.', 'C3D4h is all of AX. AH is only its high byte.']),
+  }], done) }],
+
+  ['pointer', 'Pointer registers', (m) => {
+    const p = panel(0);
+    const chips = appear(p, m('eip'), .5);
+    [['EIP', 'IP'], ['ESP', 'SP'], ['EBP', 'BP']].forEach(([a, b], i) => {
+      const x = 340 + i * 460;
+      rect(chips, x - 150, 95, 300, 60, C_PTR, { rx: 30 });
+      lbl(chips, `${a}  ⊃  ${b}`, x, 136, { size: 30, fill: C_PTR, font: MONO, weight: 700 });
+    });
+    // code listing
+    const code = [['0000', 'MOV AX, 10'], ['0003', 'ADD AX, 20'], ['0006', 'CMP AX, 90'], ['0009', 'JNE 0003'], ['000B', 'MOV BX, AX']];
+    const ly = i => 300 + i * 70;
+    const list = appear(p, m('ip', -.6), .5);
+    lbl(list, 'code', 300, 245, { size: 24, fill: COL.dim, anchor: 'start', weight: 500 });
+    code.forEach(([off, ins], i) => {
+      lbl(list, off, 300, ly(i), { size: 30, fill: COL.dim, font: MONO, anchor: 'start', weight: 500 });
+      lbl(list, ins, 420, ly(i), { size: 32, fill: COL.chalk, font: MONO, anchor: 'start', weight: 600 });
+    });
+    // IP box
+    const ipb = appear(p, m('ip'), .4);
+    rect(ipb, 60, 190, 170, 70, C_PTR);
+    lbl(ipb, 'IP', 90, 236, { size: 26, fill: C_PTR, font: MONO, anchor: 'start', weight: 700 });
+    const tIP = [m('ip', .2), m('step'), m('step', 1.3), m('step', 2.6), m('jump', .6)];
+    values(p, ['0000', '0003', '0006', '0009', '0003'], tIP, 180, 237, { size: 30, fill: COL.chalk });
+    // the arrow that points at the next instruction
+    const arr = G(p, { x: 250, y: ly(0) - 10, o: 0 });
+    path(arr, 'M-30 0H18M6 -12L20 0L6 12', { stroke: C_PTR, 'stroke-width': 5, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+    show(arr, m('ip', .2), .3);
+    tw(arr, { y: ly(1) - 10 }, m('step'), .45, io);
+    tw(arr, { y: ly(2) - 10 }, m('step', 1.3), .45, io);
+    tw(arr, { y: ly(3) - 10 }, m('step', 2.6), .45, io);
+    show(lbl(p, 'next instruction, automatically', 640, ly(5) - 10, { size: 26, fill: C_PTR, anchor: 'start', weight: 500, o: 0 }), m('step', .5));
+    // jump back
+    draw(path(p, `M640 ${ly(3) - 10}C780 ${ly(3) - 10} 780 ${ly(1) - 10} 660 ${ly(1) - 10}`, { stroke: COL.task, 'stroke-width': 3.5, fill: 'none', 'stroke-dasharray': '10 8' }, { d: 0 }), m('jump'), .6);
+    show(lbl(p, 'jump', 790, ly(2) - 5, { size: 26, fill: COL.task, anchor: 'start', o: 0 }), m('jump', .3));
+    tw(arr, { y: ly(1) - 10 }, m('jump', .6), .5, back);
+    // stack with SP and BP
+    const st0 = appear(p, m('sp', -.3), .5);
+    const sx = 1170, sw = 300, cells = ['local', 'saved BP', 'return addr', 'parameter'];
+    lbl(st0, 'stack', sx + sw / 2, 245, { size: 24, fill: COL.dim, weight: 500 });
+    cells.forEach((c, i) => { rect(st0, sx, 265 + i * 72, sw, 64, COL.faint, { rx: 6, sw: 2 }); lbl(st0, c, sx + sw / 2, 307 + i * 72, { size: 26, fill: COL.chalk, font: MONO, weight: 500 }); });
+    pointer(p, sx - 110, 297, sx - 10, 297, C_PTR, m('sp', .2));
+    show(lbl(p, 'SP', sx - 120, 307, { size: 30, fill: C_PTR, font: MONO, anchor: 'end', weight: 700, o: 0 }), m('sp', .2));
+    show(lbl(p, 'top', sx - 60, 280, { size: 20, fill: COL.dim, weight: 500, o: 0 }), m('sp', .6));
+    pointer(p, sx - 110, 369, sx - 10, 369, C_PTR, m('bp'));
+    show(lbl(p, 'BP', sx - 120, 379, { size: 30, fill: C_PTR, font: MONO, anchor: 'end', weight: 700, o: 0 }), m('bp'));
+    draw(path(p, `M${sx + sw + 10} 369C${sx + sw + 70} 369 ${sx + sw + 70} 513 ${sx + sw + 10} 513`, { stroke: C_PTR, 'stroke-width': 3, fill: 'none' }, { d: 0 }), m('bp', .8), .6);
+    show(lbl(p, 'BP + offset', sx + sw / 2, 605, { size: 26, fill: C_PTR, font: MONO, o: 0 }), m('bp', 1.2));
+  }],
+
+  ['index', 'Index registers', (m) => {
+    const p = panel(0);
+    const chips = appear(p, m('esi'), .5);
+    [['ESI', 'SI'], ['EDI', 'DI']].forEach(([a, b], i) => {
+      const x = 560 + i * 480;
+      rect(chips, x - 150, 95, 300, 60, C_IDX, { rx: 30 });
+      lbl(chips, `${a}  ⊃  ${b}`, x, 136, { size: 30, fill: C_IDX, font: MONO, weight: 700 });
+    });
+    const word = 'HELLO'.split(''), x0 = 520, cw = 112, sy = 300, dy = 520, ch = 90;
+    const src = appear(p, m('esi', 2), .5), dst = appear(p, m('esi', 2.4), .5);
+    lbl(src, 'source', x0 - 30, sy + 58, { size: 26, fill: COL.dim, anchor: 'end', weight: 500 });
+    lbl(dst, 'destination', x0 - 30, dy + 58, { size: 26, fill: COL.dim, anchor: 'end', weight: 500 });
+    word.forEach((c, i) => {
+      rect(src, x0 + i * cw, sy, cw - 12, ch, COL.faint, { rx: 8, sw: 2 });
+      lbl(src, c, x0 + i * cw + (cw - 12) / 2, sy + 62, { size: 46, font: MONO, weight: 700 });
+      rect(dst, x0 + i * cw, dy, cw - 12, ch, COL.faint, { rx: 8, sw: 2 });
+    });
+    const cx = i => x0 + i * cw + (cw - 12) / 2;
+    const si = G(p, { x: cx(0), y: 0, o: 0 });
+    path(si, `M0 ${sy - 80}V${sy - 14}M-12 ${sy - 28}L0 ${sy - 12}L12 ${sy - 28}`, { stroke: C_IDX, 'stroke-width': 5, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+    T(si, 'SI', { x: 0, y: sy - 92, size: 30, fill: C_IDX, font: MONO, weight: 700, anchor: 'middle' });
+    show(si, m('si'), .4);
+    const di = G(p, { x: cx(0), y: 0, o: 0 });
+    path(di, `M0 ${dy + ch + 80}V${dy + ch + 14}M-12 ${dy + ch + 28}L0 ${dy + ch + 12}L12 ${dy + ch + 28}`, { stroke: C_IDX, 'stroke-width': 5, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+    T(di, 'DI', { x: 0, y: dy + ch + 118, size: 30, fill: C_IDX, font: MONO, weight: 700, anchor: 'middle' });
+    show(di, m('di'), .4);
+    word.forEach((c, i) => {
+      const t0 = m('copy', .2 + i * .7);
+      const e = T(p, c, { x: cx(i), y: sy + 62, size: 46, fill: C_IDX, font: MONO, weight: 700, anchor: 'middle', o: 0 });
+      show(e, t0, .15); tw(e, { y: dy + 62 }, t0, .45, io);
+      if (i < word.length - 1) { tw(si, { x: cx(i + 1) }, t0 + .5, .2, io); tw(di, { x: cx(i + 1) }, t0 + .5, .2, io); }
+    });
+  }],
+
+  ['alu', 'The ALU and the flags', (m) => {
+    const p = panel(0);
+    const ax = 520, ay = 400;
+    const alu = appear(p, m('alu', -.2), .5);
+    path(alu, `M${ax - 150} ${ay - 70}L${ax - 40} ${ay - 70}L${ax} ${ay - 20}L${ax + 40} ${ay - 70}L${ax + 150} ${ay - 70}L${ax + 75} ${ay + 70}L${ax - 75} ${ay + 70}Z`, { fill: mix(COL.board, C_ALU, .35), stroke: C_ALU, 'stroke-width': 3, 'stroke-linejoin': 'round' });
+    lbl(alu, 'ALU', ax, ay + 40, { size: 38, fill: COL.chalk, font: MONO, weight: 700 });
+    pointer(p, ax - 95, ay - 200, ax - 95, ay - 78, COL.chalk, m('src'));
+    pointer(p, ax + 95, ay - 200, ax + 95, ay - 78, COL.chalk, m('src', .2));
+    show(lbl(p, 'src1', ax - 95, ay - 215, { size: 28, fill: COL.chalk, font: MONO, o: 0 }), m('src'));
+    show(lbl(p, 'src2', ax + 95, ay - 215, { size: 28, fill: COL.chalk, font: MONO, o: 0 }), m('src', .2));
+    pointer(p, ax - 360, ay, ax - 120, ay, COL.dim, m('src', .9));
+    show(lbl(p, 'operation', ax - 240, ay - 18, { size: 26, fill: COL.dim, o: 0 }), m('src', .9));
+    pointer(p, ax, ay + 72, ax, ay + 190, COL.chalk, m('src', 1.6));
+    show(lbl(p, 'result', ax, ay + 230, { size: 28, fill: COL.chalk, font: MONO, o: 0 }), m('src', 1.6));
+    // flags register
+    pointer(p, ax + 120, ay, ax + 300, ay, C_FLAG, m('flags'));
+    const names = ['OF', 'IF', 'SF', 'ZF', 'PF', 'CF'];
+    const fx0 = 900, fw = 104;
+    const reg = appear(p, m('flags', .3), .5);
+    rect(reg, fx0 - 20, ay - 95, names.length * fw + 30, 190, C_FLAG, { fill: mix(COL.board, C_FLAG, .06), rx: 14 });
+    lbl(reg, 'flags register (some of its bits)', fx0 + (names.length * fw) / 2 - 5, ay - 120, { size: 24, fill: C_FLAG, weight: 500 });
+    const cells = names.map((n, i) => bitCell(reg, fx0 + 45 + i * fw, ay + 15, n, C_FLAG, 84));
+    cells.forEach(c => show(c.zero, m('flags', .5), .3));
+    const z = cells[3];
+    tw(z.r, { 'a_stroke-width': 6 }, m('bit'), .3);
+    show(lbl(p, '1 bit', fx0 + 45 + 3 * fw, ay + 125, { size: 24, fill: COL.task, o: 0 }), m('bit'));
+    setBit(z, 1, m('set'));
+    show(lbl(p, 'set = 1', 1180, 620, { size: 32, fill: C_FLAG, font: MONO, o: 0 }), m('set'));
+    setBit(z, 0, m('clear'));
+    show(lbl(p, 'clear (reset) = 0', 1180, 670, { size: 32, fill: COL.dim, font: MONO, o: 0 }), m('clear'));
+  }],
+
+  ['zfsf', 'Zero and sign flags', (m) => {
+    const p = panel(0);
+    const head = appear(p, .2, .5);
+    lbl(head, 'ZF', 1080, 175, { size: 30, fill: C_FLAG, font: MONO, weight: 700 });
+    lbl(head, 'SF', 1250, 175, { size: 30, fill: C_FLAG, font: MONO, weight: 700 });
+    lbl(head, 'zero flag', 1080, 140, { size: 20, fill: COL.dim, weight: 500 });
+    lbl(head, 'sign flag', 1250, 140, { size: 20, fill: COL.dim, weight: 500 });
+    const row = (y, expr, res, mk0, zf, sf, mz, ms) => {
+      const a = appear(p, m(mk0), .4);
+      lbl(a, expr, 330, y + 16, { size: 54, font: MONO, anchor: 'start', weight: 600 });
+      const r = lbl(p, res, 680, y + 16, { size: 54, fill: COL.task, font: MONO, anchor: 'start', weight: 700, o: 0 });
+      show(r, m(mk0, 1.4), .4);
+      const cz = bitCell(p, 1080, y, '', C_FLAG, 96), cs = bitCell(p, 1250, y, '', C_FLAG, 96);
+      put(cz.g, { o: 0 }); put(cs.g, { o: 0 });
+      show(cz.g, m(mk0, .2), .4); show(cs.g, m(mk0, .2), .4);
+      setBit(cz, zf, m(mz)); setBit(cs, sf, m(ms));
+    };
+    const note = (str, x, y, c, t0) => show(lbl(p, str, x, y, { size: 22, fill: c, weight: 500, o: 0 }), t0);
+    row(300, '5 − 5', '= 0', 'sub1', 1, 0, 'zf1', 'sf1');
+    note('zero', 1080, 385, C_FLAG, m('zf1', .2)); note('not negative', 1250, 385, COL.dim, m('sf1', .2));
+    row(540, '3 − 5', '= −2', 'sub2', 0, 1, 'zf2', 'sf2');
+    note('not zero', 1080, 625, COL.dim, m('zf2', .2)); note('negative', 1250, 625, C_FLAG, m('sf2', .2));
+  }],
+
+  ['others', 'More flags', (m) => {
+    const p = panel(0);
+    const rows = [['CF', 'carry flag', 'carry out of the top bit', 'cf'],
+      ['OF', 'overflow flag', 'signed result too big to fit', 'of'],
+      ['IF', 'interrupt flag', '1: interrupts processed · 0: ignored', 'if'],
+      ['PF', 'parity flag', 'looks at the 1 bits of the result', 'pf']];
+    rows.forEach(([f, name, what, mark], i) => {
+      const y = 170 + i * 105, g = appear(p, m(mark, -.1), .5);
+      rect(g, 140, y, 110, 70, C_FLAG, { rx: 10 });
+      lbl(g, f, 195, y + 47, { size: 34, fill: C_FLAG, font: MONO, weight: 700 });
+      lbl(g, name, 285, y + 30, { size: 26, fill: COL.dim, anchor: 'start', weight: 500 });
+      lbl(g, what, 285, y + 64, { size: 30, fill: COL.chalk, anchor: 'start', weight: 600 });
+    });
+    // parity examples (x86: PF looks at the low byte of the result)
+    const ex = (y, bits, n, v, mark, c) => {
+      const g = appear(p, m(mark), .5);
+      lbl(g, bits, 900, y, { size: 38, font: MONO, anchor: 'start', weight: 600 });
+      lbl(g, `${n} ones · ${n % 2 ? 'odd' : 'even'}`, 900, y + 40, { size: 24, fill: COL.dim, anchor: 'start', weight: 500 });
+      const cell = bitCell(p, 1390, y - 12, 'PF', C_FLAG, 80); put(cell.g, { o: 0 }); show(cell.g, m(mark), .4);
+      setBit(cell, v, m(mark, .5));
+      return g;
+    };
+    ex(625, '0000 0011', 2, 1, 'even');
+    ex(745, '0000 0111', 3, 0, 'odd');
+    show(lbl(p, 'low byte of the result', 900, 560, { size: 22, fill: COL.dim, anchor: 'start', weight: 500, o: 0 }), m('even'));
+  }],
+
+  ['q2', 'Quick check', () => {
+    const p = panel(0);
+    show(lbl(p, '4 − 9', 800, 300, { size: 80, font: MONO, weight: 600, o: 0 }), .2);
+    show(lbl(p, 'set each flag after the ALU computes this', 800, 400, { size: 28, fill: COL.dim, weight: 500, o: 0 }), .5);
+  }, { ask: done => quiz(BAND, [{
+    id: 'c-zfsf', prompt: ['The ALU computes 4 − 9. What are ZF and SF?'],
+    build: grid([
+      { parts: ['ZF (zero flag)'], ans: ['0'], why: 'The result, −5, is not zero, so ZF is clear.' },
+      { parts: ['SF (sign flag)'], ans: ['1'], why: 'The result is negative, so SF is set.' },
+    ], [['0', '0 (clear)', null, '0'], ['1', '1 (set)', null, '1']], { multi: false, text: true }),
+  }], done) }],
+
+  ['segments', 'Segment registers', (m) => {
+    const p = panel(0);
+    const mx = 1000, mw = 380;
+    const mem = appear(p, .2, .5);
+    lbl(mem, 'memory', mx + mw / 2, 130, { size: 24, fill: COL.dim, weight: 500 });
+    rect(mem, mx, 150, mw, 600, COL.faint, { fill: mix(COL.board, COL.faint, .08), rx: 12, sw: 2 });
+    const segs = [['code', 'Code segment', 'instructions to execute', 'CS', 175, 150, 'code'],
+      ['data', 'Data segment', 'data, constants, work areas', 'DS', 365, 150, 'dseg'],
+      ['stack', 'Stack segment', 'data, return addresses', 'SS', 555, 170, 'stack']];
+    segs.forEach(([k, name, what, reg, y, h, mark]) => {
+      const g = appear(p, m(mark), .5);
+      rect(g, mx + 20, y, mw - 40, h, C_SEG, { rx: 10 });
+      lbl(g, name, mx + mw / 2, y + h / 2 + 10, { size: 30, fill: C_SEG });
+      lbl(g, what, 160, y + h / 2 + 10, { size: 30, fill: COL.chalk, anchor: 'start', weight: 500 });
+      const r = G(p, { x: 790, y: y + 6, o: 0 });
+      rect(r, -60, 0, 120, 56, C_SEG);
+      T(r, reg, { x: 0, y: 39, size: 30, fill: C_SEG, font: MONO, weight: 700, anchor: 'middle' });
+      const t0 = m('regs', ['CS', 'DS', 'SS'].indexOf(reg) * .35);
+      show(r, t0, .4);
+      pointer(p, 852, y + 34, mx + 16, y + 6, C_SEG, t0 + .3, { w: 3 });
+    });
+    show(lbl(p, 'start address', 790, 735, { size: 24, fill: C_SEG, weight: 500, o: 0 }), m('regs', 1.4));
+  }],
+
+  ['address', 'Segment + offset', (m) => {
+    const p = panel(0);
+    const x0 = 200, x1 = 1400, y = 380, h = 90, tx = 900;
+    const seg = appear(p, .2, .5);
+    rect(seg, x0, y, x1 - x0, h, C_SEG, { rx: 8 });
+    lbl(seg, 'code segment', (x0 + x1) / 2, y - 24, { size: 26, fill: C_SEG, weight: 500 });
+    for (let x = x0 + 75; x < x1; x += 75) path(seg, `M${x} ${y + 8}V${y + h - 8}`, { stroke: mix(COL.board, C_SEG, .45), 'stroke-width': 2 });
+    const cs = appear(p, .6, .5);
+    path(cs, `M${x0} ${y - 70}V${y + h + 20}`, { stroke: C_SEG, 'stroke-width': 4 });
+    lbl(cs, 'CS: start', x0, y - 84, { size: 30, fill: C_SEG, font: MONO, weight: 700 });
+    // the offset
+    pointer(p, x0, y + h + 60, tx, y + h + 60, C_PTR, m('offset'), { dur: .9 });
+    show(lbl(p, 'offset (from IP)', (x0 + tx) / 2, y + h + 104, { size: 28, fill: C_PTR, font: MONO, o: 0 }), m('offset', .5));
+    const hit = rect(p, tx - 37, y + 4, 75, h - 8, COL.task, { fill: mix(COL.board, COL.task, .5), rx: 6, o: 0 });
+    show(hit, m('combine'), .4); pop(hit, m('combine'), .5);
+    show(lbl(p, 'start + offset → this instruction', tx, y - 84, { size: 28, fill: COL.task, o: 0 }), m('combine', .2));
+    show(lbl(p, 'CS:IP', 800, 700, { size: 76, fill: COL.chalk, font: MONO, weight: 700, o: 0 }), m('csip'));
+    show(lbl(p, 'segment : offset', 800, 750, { size: 24, fill: COL.dim, weight: 500, o: 0 }), m('csip', .5));
+  }],
+
+  ['q3', 'Quick check', () => {
+    const p = panel(0);
+    [['CS', 'code'], ['DS', 'data'], ['SS', 'stack']].forEach(([r, s], i) => {
+      const g = appear(p, .2 + i * .15, .4);
+      rect(g, 330 + i * 340, 220, 260, 120, C_SEG);
+      lbl(g, r, 460 + i * 340, 280, { size: 40, fill: C_SEG, font: MONO, weight: 700 });
+      lbl(g, s + ' segment', 460 + i * 340, 320, { size: 22, fill: COL.dim, weight: 500 });
+    });
+    [['IP', 'instruction'], ['SP', 'stack top']].forEach(([r, s], i) => {
+      const g = appear(p, .7 + i * .15, .4);
+      rect(g, 500 + i * 340, 400, 260, 110, C_PTR);
+      lbl(g, r, 630 + i * 340, 455, { size: 40, fill: C_PTR, font: MONO, weight: 700 });
+      lbl(g, s + ' offset', 630 + i * 340, 492, { size: 22, fill: COL.dim, weight: 500 });
+    });
+  }, { ask: done => quiz(BAND, [{
+    id: 'c-csip', prompt: ['Which pair gives the address of the current instruction?'],
+    build: choice([['CS:IP'], ['DS:IP'], ['SS:SP'], ['CS:SP']], 0,
+      'Instructions live in the code segment (CS), and IP holds the offset of the next one.',
+      [null, 'DS starts the data segment; instructions are in the code segment.', 'SS:SP is the top of the stack, not an instruction.', 'SP is a stack offset; the instruction offset is in IP.']),
+  }], done) }],
+
+  ['wrap', 'Summary', (m) => {
+    const p = panel(0);
+    [['Registers: fast storage inside the processor.', 'w1', C_DATA],
+     ['EAX holds AX; AX holds AH and AL.', 'w2', C_DATA],
+     ['Flags: single bits the ALU sets (1) or clears (0).', 'w3', C_FLAG],
+     ['Segment register = start; offset = the spot inside.', 'w4', C_SEG]].forEach(([str, mark, c], i) => {
+      const g = G(p, { x: -16, y: 230 + i * 130, o: 0 });
+      mk('circle', { cx: 230, cy: -12, r: 28, fill: c }, g);
+      T(g, String(i + 1), { x: 230, y: -1, size: 30, fill: COL.board, weight: 700, anchor: 'middle' });
+      T(g, str, { x: 290, size: 36, weight: 600 });
+      tw(g, { o: 1, x: 0 }, m(mark), .6);
+    });
+  }],
+
+  ['final1', 'Chapter practice', () => { panel(0); }, { ask: done => quiz(SCREEN, [{
+    id: 'p-groups', prompt: ['Which group does each register belong to?'],
+    build: grid([
+      { parts: ['CX'], ans: ['d'], why: 'CX is a data register: the counter.' },
+      { parts: ['IP'], ans: ['p'], why: 'IP is a pointer register: the next instruction.' },
+      { parts: ['DI'], ans: ['i'], why: 'DI is an index register: the destination index.' },
+      { parts: ['SS'], ans: ['s'], why: 'SS is a segment register: the stack segment.' },
+      { parts: ['BX'], ans: ['d'], why: 'BX is a data register: the base.' },
+      { parts: ['BP'], ans: ['p'], why: 'BP is a pointer register: the base pointer.' },
+    ], [['d', 'Data', C_DATA, '1'], ['p', 'Pointer', C_PTR, '2'], ['i', 'Index', C_IDX, '3'], ['s', 'Segment', C_SEG, '4']], { multi: false, text: true }),
+  }, {
+    id: 'p-bl', prompt: ['EBX holds 0000FF20h. What does BL hold?'],
+    build: choice([['20h'], ['FFh'], ['FF20h'], ['00h']], 0,
+      'BX is the lower 16 bits, FF20h; BL is its low byte, 20h.',
+      [null, 'FFh is BH, the high byte of BX.', 'FF20h is all of BX.', '00h is in the upper half of EBX, outside BX.']),
+  }, {
+    id: 'p-loop', prompt: ['Which register usually holds the loop count?'],
+    build: choice([['CX'], ['AX'], ['SI'], ['SP']], 0,
+      'CX is the counter register.',
+      [null, 'AX is the accumulator, for arithmetic and I/O.', 'SI is the source index for string operations.', 'SP points to the top of the stack.']),
+  }, {
+    id: 'p-ip', prompt: ['After an ordinary instruction (not a jump) runs, what happens to IP?'],
+    build: choice([['It moves forward to the next instruction automatically'], ['It stays the same until a jump'], ['It points to the top of the stack'], ['It resets to 0']], 0,
+      'IP holds the offset of the next instruction and advances by itself; jumps change it directly.',
+      [null, 'IP advances after every instruction; a jump only changes where it goes.', 'That is SP, the stack pointer.', 'IP never resets on its own; it moves to the next instruction.']),
+  }, {
+    id: 'p-zf', prompt: ['The ALU computes 12 − 12. Which flag is set?'],
+    build: choice([['ZF'], ['SF'], ['IF'], ['PF only']], 0,
+      'The result is zero, so the zero flag is set. (Zero has no 1 bits, an even count, so PF is set too.)',
+      [null, 'The result, 0, is not negative, so SF is clear.', 'IF is about interrupts, not about this result.', 'PF is set (zero 1 bits is even), but so is ZF: the result is zero.']),
+  }, {
+    id: 'p-pf', prompt: ['A result\'s low byte is 0000 0101 in binary. On x86, what is PF?'],
+    build: choice([['1 (set)'], ['0 (clear)']], 0,
+      'There are two 1 bits, an even count, so x86 sets PF to 1.',
+      [null, 'Count the 1 bits: two, which is even. On x86 an even count sets PF.']),
+  }], done, 'Chapter practice') }],
+
+  ['finish', 'Finished', () => { panel(0); }, { ask: finishCard }],
+].map(([id, title, run, extra]) => ({ id, title, run, ...extra }));
+
+boot();
+</script>
+</body>
+</html>
